@@ -25,19 +25,27 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 - **Weather fix**: on version 01.002.001 the weather gets stuck on sunny days (a game bug). This brings back rain, storms, hurricanes, fog and the four seasons.
 
+- **Weather fix Classic**: the first Weather fix. Rain, storms, fog and all seasons come back, without following the story chapters. Use this **or** Weather fix, not both.
+
 - **Uncensored Experimental Patch**: Australia/New Zealand version Restores the removed items and their stamina boost.
 
 - **Close game fix**: fixes the hang and the `CE-108255-1` error when you close the game. Made by [Eizovoid](https://github.com/Eizovoid/gta-vi-ps5-patches).
 
-- **First person**: press **R3** + **D-pad Right** to switch between first and third person.
+- **First person**: press **R3** + **D-pad Right** to switch between first and third person. FOV can be change using the Unlock hidden settings patch.
 
 - **Skip intro logos**: the Rockstar logo movie is skipped, so the game goes straight to loading.
 
 - **Mandy replaces Lucia**: Lucia becomes Mandy, with her own face, body and outfits. **WORKS ONLY IN NEW GAME**
 
+- **Unlock hidden settings**: shows the settings game hide in the menu. **Camera → First Person** (field of view and in vehicles, head bob, camera auto level, first person in cover / vehicles / ragdoll, hood camera, underwater) and **Controller → First Person Aim and Look** (first-person look and aim sensitivity and acceleration, plus mouse settings).
+
+- **Third person FOV**: a wider or closer third-person view, set in `/data/vi-patch/fov.txt` and can be changed while you play. For first person, use the game's own slider (Unlock hidden settings).
+
 - **No clothing**: hold **D-pad Down** and press **R3** to take the clothes off. Do it again to put them back on. Works on Jason and Lucia.
 
 - **No Vignette**: no dark corners when you drive fast or aim.
+
+- **No Dark Edges**: removes the darkening at the top, bottom and sides of the screen
 
 - **No depth of field**: turns off the depth of field effect.
 
@@ -59,9 +67,7 @@ You need a PS5 with **[PS Patch System](https://github.com/illusionyy/ps-patch-s
 
 1. Send `vi-patch.elf` with your payload loader **before** you start the game.
 2. Start the game.
-3. 60 FPS and Weather fix on by default.
-
-The payload closes when it's done. Send it again every time you start the game.
+3. 60 FPS and Weather fix on by default. and you can enable other patches in `/data/vi-patch/vipatch.txt`
 
 > [!TIP]
 > **Choose your patches** in `/data/vi-patch/vipatch.txt` (made on the first run). Set a patch to `1` for on or `0` for off, then send the payload again before you start the game.
@@ -78,8 +84,12 @@ The payload closes when it's done. Send it again every time you start the game.
 > No clothing=0
 > Mandy replaces Lucia=0
 > Close game fix=0
-> 40 FPS=0 (Needs 120 Hz forced on in PS Patch System settings, for the payload same as XML)
+> 40 FPS=0 (Needs 120 Hz forced on in PS Patch System settings, for the payload same as XML.)
 > Uncensored=0
+> FOV=1
+> Weather fix Classic=0
+> No Dark Edges=0
+> Unlock hidden settings=1
 > ```
 
 > [!IMPORTANT]
