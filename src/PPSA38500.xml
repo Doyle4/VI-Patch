@@ -32,6 +32,16 @@
       <Line Type="bytes" Address="0x00e722af" Value="e9a400000090" />
     </PatchList>
   </Metadata>
+
+  <Metadata Title="Grand Theft Auto VI" Name="No Dark Edges" Note="Removes the heavy darkening at the top, bottom and sides of the screen (the post FX gradient filter, not the vignette). Same as the game's own POSTFX_DynamicGradient_OFF look, plus the top/middle/bottom gradient strength set to normal (1.0). Research and patch by OverkillLabs3 (VI-Patch issue #42)." Author="OverkillLabs3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x068b7466" Value="c5f81005e2767c03" />
+      <Line Type="bytes" Address="0x068b7481" Value="c5fa100557f77d03" />
+      <Line Type="bytes" Address="0x068b748f" Value="c5f8c60548f77d034c" />
+      <Line Type="bytes" Address="0x068b754b" Value="c5fa10058df67d03" />
+      <Line Type="bytes" Address="0x068b7559" Value="c5f8c6057ef67d034c" />
+    </PatchList>
+  </Metadata>
   <Metadata Title="Grand Theft Auto VI" Name="No depth of field" Note="Turns off the depth of field blur, so the background stays sharp." Author="ZiZc3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x044252bb" Value="00" />
@@ -55,13 +65,24 @@
       <Line Type="bytes" Address="0x069743b2" Value="01" />
     </PatchList>
   </Metadata>
-  <Metadata Title="Grand Theft Auto VI" Name="Weather fix" Note="Fixes the weather getting stuck on sunny days (a bug in version 01.002.001: the game never leaves its winter weather list). Uses Rockstar's own season lists, picked from the in-game month (Dec-Feb winter, Mar-May spring, Jun-Aug summer, Sep-Nov autumn). Weather code by idarius, in-game month fix by ZiZc3." Author="idarius, ZiZc3" PatchVer="2.0" AppVer="01.002.001" AppElf="eboot.bin">
+  <Metadata Title="Grand Theft Auto VI" Name="Weather fix" Note="Fixes the weather getting stuck in winter (a game bug). The season now follows the story chapter, as Rockstar designed it, so rain, storms and fog come back." Author="ZiZc3, TaPiOn-, idarius" PatchVer="3.3" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
-      <Line Type="bytes" Address="0x09369400" Value="488b15c1dc82048b0dcb32d80483f90b772affc183f90c720231c969c9ab000000c1e909440fb70594dc82044439c1730b48c1ea2048c1e2204809ca498917e9ccdf57f8" />
-      <Line Type="bytes" Address="0x018e7406" Value="e9f51fa8070f1f440000" />
+      <Line Type="bytes" Address="0x0936a400" Value="803d49c9820400752e833d58c98204ff7525833d33c98204007d1c8b0d97a23e0385c974124c8b0594a23e034d85c07406448d51ffeb0c833dc27f060200e9e91a5bf8bf295b1798be09f4516cba0c4ef3b0e87f0100007564bf5c3ab047be55d9f691baeaee02e4e869010000754ebf7e16c135bec9db4f6aba8a6d9d6fe8530100007538bfebf2f763bec9db4f6abac6fb1c01e83d0100007522bfbb2d6101be2a28ac3ebae3174cd7e827010000750cc60548da850500e97affffff3a153dda8505750e66833d35da8505000f8464ffffff534154415589f34189d44c8d2d1cda8505e8ab0000007246453a6500754a6641ff4d024439e27436413b5504753089d03de3174cd7741c3dc6fb1c0174153d8a6d9d6f740e3deaee02e474073d0c4ef3b0750b6641c16d0202e840000000415d415c5be9fcfeffff418955044439e27411e828000000e84600000072104439e2750b410fb6c40d00005802eb0b418045012073ca410fb6c441894500ebc0488d3d98c97405e8d36a09f789df4489e6e8490745fc488d3d82c97405e86d6a09f7c38b052ecb82040fb70d1fcb820439c8732f488b0d0ccb82044885c97423488d0440488d0cc18b050dcb82040fb7511039d0730d488b4908488d04808b14c1f8c3f9c34189fb4521d3438d045b418b048085c0740c39f8740b41ffc34521d3ebe831c0c385c0c3" />
+      <Line Type="bytes" Address="0x0191bf25" Value="e9d6e4a407cccc" />
     </PatchList>
   </Metadata>
-  <Metadata Title="Grand Theft Auto VI" Name="First person" Note="Press R3 + D-pad Right to switch between first and third person on foot." Author="ZiZc3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+  <Metadata Title="Grand Theft Auto VI" Name="Weather fix Classic" Note="The first Weather fix (VI-Patch 1.4): rain, storms, fog and all seasons come back, without following the story chapters. Use this or Weather fix, not both." Author="ZiZc3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x018e7421" Value="6bc043660f1f440000" />
+      <Line Type="bytes" Address="0x018e742c" Value="41b9b5000000" />
+      <Line Type="bytes" Address="0x018e7435" Value="0f1f4000" />
+      <Line Type="bytes" Address="0x018e7439" Value="0f1f440000" />
+      <Line Type="bytes" Address="0x018e7445" Value="89d06690" />
+      <Line Type="bytes" Address="0x018e744d" Value="8d4272" />
+      <Line Type="bytes" Address="0x018e749f" Value="89d16690" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="Grand Theft Auto VI" Name="First person" Note="Press R3 + D-pad Right to switch between first and third person." Author="ZiZc3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x093692e0" Value="8b839800000080bbd4000000010f845b5ac5fb48837d80000f845a4dc5fb80bbd0000000000f854d4dc5fb6683bbd6000000000f853f4dc5fb8b0d41a30f0581e10024000081f9002400000f85274dc5fb8b0d2da30f0581e10024000081f9002400000f840f4dc5fb810d11a30f050024000085c00f84935bc5fb83f8020f85f44cc5fb48b9000000000200000048898b9800000031c0e9dc4cc5fb" />
       <Line Type="bytes" Address="0x04fbe045" Value="e996b23a049090909090909090909090909090" />
@@ -155,6 +176,11 @@
       <Line Type="bytes" Address="0x0882a973" Value="60c28601" />
       <Line Type="bytes" Address="0x0891ca7b" Value="58a17701" />
       <Line Type="bytes" Address="0x08f6eab8" Value="1c811201" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="Grand Theft Auto VI" Name="Uncensored" Note="For Australia/New Zealand copies: uses the normal uncut version of the game, including the content the AU/NZ version removes. Story mode only. The restored items have no inventory icon." Author="ZiZc3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0887b8a4" Value="400fb6cf80cd1090" />
     </PatchList>
   </Metadata>
 </Patch>
