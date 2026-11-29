@@ -43,7 +43,7 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 - **Mandy replaces Lucia**: Lucia becomes Mandy, with her own face, body and outfits. **WORKS ONLY IN NEW GAME**
 
-- **Unlock hidden settings**: shows the settings game hide in the menu. **Camera → First Person** (field of view and in vehicles, head bob, camera auto level, first person in cover / vehicles / ragdoll, hood camera, underwater) and **Controller → First Person Aim and Look** (first-person look and aim sensitivity and acceleration, plus mouse settings).
+- **Unlock hidden settings**: shows the settings game hide in the menu. **Camera → First Person** field of view and in vehicles, head bob, camera auto level, first person in cover / vehicles / ragdoll, hood camera, underwater and **Controller → First Person Aim and Look** first-person look and aim sensitivity and acceleration, plus mouse settings.
 
 - **Third person FOV**: a wider or closer third-person view, set in `/data/vi-patch/fov.txt` and can be changed while you play.
 
@@ -51,7 +51,7 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 - **No Vignette**: no dark corners when you drive fast or aim.
 
-- **No Dark Edges**: removes the darkening at the top, bottom and sides of the screen
+- **No Dark Edges**: removes the darkening at the top, bottom and sides of the screen.
 
 - **No depth of field**: turns off the depth of field effect.
 
