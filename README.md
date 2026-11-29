@@ -6,7 +6,6 @@
 
 <p align="center">
   <code>PPSA38500</code> &nbsp;&middot;&nbsp;
-  <code>v01.002.001</code>
 </p>
 
 ---
@@ -42,6 +41,8 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 - **Skip intro logos**: the Rockstar logo movie is skipped, so the game goes straight to loading.
 
 - **Mandy replaces Lucia**: Lucia becomes Mandy, with her own face, body and outfits. **WORKS ONLY IN NEW GAME**
+
+- **Vicky replaces Lucia**: Lucia becomes Vicky, with her own face and default outfit. Just a model swap, expect bugs. **WORKS ONLY IN NEW GAME**.
 
 - **Unlock hidden settings**: shows the settings game hide in the menu. **Camera → First Person** field of view and in vehicles, head bob, camera auto level, first person in cover / vehicles / ragdoll, hood camera, underwater and **Controller → First Person Aim and Look** first-person look and aim sensitivity and acceleration, plus mouse settings.
 
@@ -89,6 +90,7 @@ You need a PS5 with **[PS Patch System](https://github.com/illusionyy/ps-patch-s
 > Weather fix=1
 > No clothing=0
 > Mandy replaces Lucia=0
+> Vicky replaces Lucia=0
 > Close game fix=0
 > 40 FPS=0 (Needs 120 Hz forced on in PS Patch System settings, for the payload same as XML.)
 > Uncensored=0
@@ -104,7 +106,7 @@ You need a PS5 with **[PS Patch System](https://github.com/illusionyy/ps-patch-s
 > ```
 
 > [!IMPORTANT]
-> The patches are made for game version **01.002.001** only.
+> The patches are made for game version **01.002.001** and **01.002.002** only.
 
 ---
 
