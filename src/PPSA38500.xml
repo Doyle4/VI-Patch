@@ -26,6 +26,11 @@
       <Line Type="bytes" Address="0x066eadc0" Value="c787900000000000003fc787940000000000003fc3" />
     </PatchList>
   </Metadata>
+  <Metadata Title="Grand Theft Auto VI" Name="720p" Note="Renders at 720p instead of 1440p, for a steadier 60 FPS on a base PS5 (softer picture). Use it together with 60 FPS. Use this OR 1080p, not both." Author="ZiZc3, HSgod" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x066eadc0" Value="c78790000000abaaaa3ec78794000000abaaaa3ec3" />
+    </PatchList>
+  </Metadata>
   <Metadata Title="Grand Theft Auto VI" Name="No Vignette" Note="Removes the dark corners when driving fast or aiming." Author="ZiZc3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x00e724cd" Value="e93101000090" />
