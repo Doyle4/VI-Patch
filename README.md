@@ -43,7 +43,7 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 - **Unlock hidden settings**: shows the settings game hide in the menu. **Camera → First Person** (field of view and in vehicles, head bob, camera auto level, first person in cover / vehicles / ragdoll, hood camera, underwater) and **Controller → First Person Aim and Look** (first-person look and aim sensitivity and acceleration, plus mouse settings).
 
-- **Third person FOV**: a wider or closer third-person view, set in `/data/vi-patch/fov.txt` and can be changed while you play. For first person, use the game's own slider (Unlock hidden settings).
+- **Third person FOV**: a wider or closer third-person view, set in `/data/vi-patch/fov.txt` and can be changed while you play.
 
 - **No clothing**: hold **D-pad Down** and press **R3** to take the clothes off. Do it again to put them back on. Works on Jason and Lucia.
 
