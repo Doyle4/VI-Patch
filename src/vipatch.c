@@ -1,6 +1,6 @@
 /* VI-Patch Payload -- applies VI-Patch patches to Grand Theft Auto VI (PPSA38500 v01.002.001) without PS Patch System.
  *
- * Patches: every VI-Patch patch (see patches.h), plus Unlock hidden settings and Third person FOV (payload only).
+ * Patches: 60 FPS, First person (R3 + D-pad Right), No Vignette, No depth of field, Skip intro logos, Weather fix.
  *
  * Send it BEFORE starting the game (needed for Skip intro logos). 1.6 stays running (until rest mode / power off):
  * at every GTA VI launch it reads vipatch.txt, checks the original 01.002.001 bytes of every line, writes each patch
@@ -12,11 +12,11 @@
  * plus the frame-time floor fix. Research: HSgod's ps5-fpsunlocker-gta6 (offsets and how the cap works).
  * Code writes go through the game's page tables and the kernel direct map (code pages are not writable otherwise).
  *
- * Third person FOV (group "FOV", on by default): while the game runs it reads /data/vi-patch/fov.txt once a second
- * (fov=<30..400>, percent of tan(FOV/2)) and writes a change live as a u32 value (RVA 0xE7C7F80).
- * The FOV cave uses the projection method of Kemerd / VIctory-NVIDIA-RT (GPL-3), so this source is GPL-3.
- * Unlock hidden settings (on by default): shows the hidden Settings rows and gives the nameless ones names through a
- * small hook on the game's text lookup (only our keys are answered; every other key goes to the game).
+ * FOV (1.6, group on by default): while the game runs and the FOV view cave is in it (payload group "FOV", or an
+ * XML FOV / Ultrawide v0.4 entry) it reads /data/vi-patch/fov.txt once a second: fov=<30..400> (third person,
+ * percent of tan(FOV/2)) and fov_fp=<30..400> (first person). A change is written live as two u32 values
+ * (RVA 0xE7C7F80 / 0xE7C7F88), 4 bytes each.
+ * The FOV cave (fov\fov.asm) uses the method of Kemerd / VIctory-NVIDIA-RT (GPL-3).
  */
 #include <signal.h>
 #include <stdarg.h>
@@ -38,7 +38,7 @@
 #include <ps5/klog.h>
 #include "patches.h"
 
-#define VERSION   "1.6"
+#define VERSION   "1.7"
 #define DIR_      "/data/vi-patch"
 #define TITLE     "PPSA38500"
 #define LOCK_PORT 47991
@@ -274,10 +274,309 @@ static int64_t now_ms(void) {
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+/* Settings > Camera > VI-Patch > "Third Person Field of View" (our own menu row, group Unlock hidden settings):
+   value v 0..74 -> 30 + 5*v percent (14 = 100 %). While the row is in the game it drives the FOV, fov.txt is ignored. */
+static uint32_t g_own_last = 0xffffffffu;
+/* The game does not keep this (PC) field on PS5: at every launch it comes back as the stock value 2.
+   So the payload keeps the slider value in /data/vi-patch/fovrow.txt and puts it back (14 = 100 % the first time). */
+static uint32_t fovrow_saved(void) {
+    FILE *m = fopen(DIR_ "/fovrow.txt", "r"); int s = 14;
+    if (m) { if (fscanf(m, "%d", &s) != 1) s = 14; fclose(m); }
+    return s < 0 || s > (int)OWN_FOV_MAX ? 14u : (uint32_t)s;
+}
+static void fovrow_save(uint32_t s) { FILE *m = fopen(DIR_ "/fovrow.txt", "w"); if (m) { fprintf(m, "%u\n", s); fclose(m); } }
+__attribute__((unused)) static int ownrows_tick(void) {
+    uint32_t w = 0, v = 0; uint64_t p = 0, obj = 0;
+    if (!g_game || !g_cave) return 0;
+    if (phys_rw(g_base + OWN_FOV_TITLE_RVA, &w, 4, 0) || w != OWN_FOV_TITLE) return 0;
+    if (phys_rw(g_base + 0xE76F510u, &p, 8, 0) || !p || phys_rw(p + 8, &obj, 8, 0) || !obj) return 0;
+    if (phys_rw(obj + OWN_FOV_FIELD, &v, 4, 0)) return 0;
+    uint32_t s = fovrow_saved();
+    if (v == 2 && s != 2) {                              /* stock value from the game: restore the player's value */
+        if (!phys_rw(obj + OWN_FOV_FIELD, &s, 4, 1)) { v = s; if (g_own_last == 0xffffffffu) lg("FOV row: restored %u", s); }
+    }
+    if (v > OWN_FOV_MAX) return 0;
+    if (v != g_own_last) {
+        uint32_t pct = 30 + 5 * v;
+        if (!phys_rw(g_base + FOV_S, &pct, 4, 1)) {
+            if (g_own_last != 0xffffffffu) notify("FOV %u%%", pct);
+            g_own_last = v; g_mem_t = (int)pct; lg("FOV: menu row %u -> third person %u%%", v, pct);
+            if (v != s) fovrow_save(v);
+        }
+    }
+    return 1;
+}
+#define RQ_WEATHER 0xE7C7F20u
+#define RQ_TIME    0xE7C7F24u
+#define RQ_SEASON  0xE7C7F28u
+#define RQ_CYCLE   0xE7C7F2Cu
+#define WFIX_KEY   0xE7C7F00u          /* Weather fix 3.3 state: key byte 0 = re-apply the chapter season next tick */
+#define W_         0xD796A00u
+
+static uint64_t settings_obj(void) {
+    uint64_t p = 0, o = 0;
+    if (phys_rw(g_base + 0xE76F510u, &p, 8, 0) || !p || phys_rw(p + 8, &o, 8, 0)) return 0;
+    return o;
+}
+static int file_exists(const char *f) { FILE *x = fopen(f, "r"); if (x) fclose(x); return x != 0; }
+static void file_touch(const char *f) { FILE *x = fopen(f, "w"); if (x) fclose(x); }
+static int row_here(uint32_t rva, uint32_t key) { uint32_t w = 0; return !phys_rw(g_base + rva, &w, 4, 0) && w == key; }
+static int vireq_here(void) {                                     /* site 0x151BF2C = e9 <rel32 to 0x8F69400> */
+    uint8_t b[5] = {0}; int32_t rel = 0x8F69400 - (0x151BF2C + 5);
+    return !phys_rw(g_base + 0x151BF2Cu, b, 5, 0) && b[0] == 0xE9 && !memcmp(b + 1, &rel, 4);
+}
+static void rq(uint32_t rva, uint32_t v) { phys_rw(g_base + rva, &v, 4, 1); }
+/* first run: the donor fields hold stock values of other settings (0xC60 = 30, 0x854 = ?), so start at 0 once */
+static uint32_t field_u32(uint64_t obj, uint32_t off, const char *init, uint32_t max) {
+    uint32_t v = 0;
+    if (!file_exists(init)) { phys_rw(obj + off, &v, 4, 1); file_touch(init); return 0; }
+    phys_rw(obj + off, &v, 4, 0);
+    if (v > max) { v = max; phys_rw(obj + off, &v, 4, 1); }   /* the slider has no upper limit of its own: snap it back */
+    return v;
+}
+
+/* ---- Weather: 0 normal, 1..13 (see VIP_WEATHER_DESC) */
+static const char *WXN[17] = { "am_sunny", "am_clear", "am_scattered_clouds", "am_clouds", "am_overcast", "am_haze",
+    "am_misty", "am_fog", "am_drizzle", "am_shower", "am_rain", "am_heavyrain", "am_thunder_storm",
+    "am_tropical_storm", "am_hurricane", "hail", "sandstorm" };
+static const uint8_t WXI[17] = { 0x15, 0x13, 0x1a, 0x1b, 0x1f, 0x20, 0x16, 0x18, 0x28, 0x25, 0x24, 0x23, 0x2b, 0x2c, 0x2d, 0x0d, 0x0e };
+static uint32_t joaat_l(const char *s) { uint32_t h = 0; for (; *s; s++) { h += (uint8_t)*s; h += h << 10; h ^= h >> 6; } h += h << 3; h ^= h >> 11; return h + (h << 15); }
+static int wx_index(int v) {
+    uint32_t n = 0, h = joaat_l(WXN[v - 1]), x = 0; uint64_t arr = 0;
+    if (!phys_rw(g_base + W_, &n, 4, 0) && !phys_rw(g_base + W_ + 0x38, &arr, 8, 0) && arr && n && n < 1024)
+        for (uint32_t i = 0; i < n; i++) if (!phys_rw(arr + (uint64_t)i * 0x38, &x, 4, 0) && x == h) return (int)i;
+    return WXI[v - 1] < n ? WXI[v - 1] : -1;
+}
+static uint32_t g_wx_last = 0; static int64_t g_wx_next = 0;
+static void wx_tick(uint64_t obj) {
+    float f = 0;
+    if (!row_here(WXROW_TITLE_RVA, WXROW_TITLE)) return;
+    if (!file_exists("/data/vi-patch/wxrow.init")) { phys_rw(obj + WXROW_FIELD, &f, 4, 1); file_touch("/data/vi-patch/wxrow.init"); }
+    if (phys_rw(obj + WXROW_FIELD, &f, 4, 0)) return;
+    uint32_t v = f < 0.5f ? 0 : f > 16.5f ? 17 : (uint32_t)(f + 0.5f);
+    if (v == 0) { if (g_wx_last) { rq(RQ_WEATHER, 0xFFFFFFFFu); lg("Weather row: released"); } g_wx_last = 0; return; }
+    int idx = wx_index((int)v); if (idx < 0) return;
+    int32_t p = -1; phys_rw(g_base + W_ + 0x34C, &p, 4, 0);
+    if (v != g_wx_last || (p != idx && now_ms() >= g_wx_next)) {  /* new value, or a mission took it: ask again (max every 2 s) */
+        rq(RQ_WEATHER, (uint32_t)idx + 1); g_wx_next = now_ms() + 2000;
+        if (v != g_wx_last) lg("Weather row: %u -> type %d (request)", v, idx);
+    }
+    g_wx_last = v;
+}
+
+/* ---- Time of Day: 0 off, 1..24 = hour (24 = 00:00). Set once per change; the clock keeps running. */
+static uint32_t g_td_last = 0;
+static void td_tick(uint64_t obj) {
+    if (!row_here(TDROW_TITLE_RVA, TDROW_TITLE)) return;
+    uint32_t v = field_u32(obj, TDROW_FIELD, "/data/vi-patch/tdrow.init", 24);
+    if (v > 24) v = 24;
+    if (v && v != g_td_last) { uint32_t h = v % 24; rq(RQ_TIME, h + 1); lg("Time row: %02u:00 (request)", h); }
+    g_td_last = v;
+}
+
+/* ---- Season: 0 game (Weather fix), 1 winter, 2 spring, 3 summer, 4 autumn. Held: re-asked when the active pair differs. */
+static const uint32_t SN_SET[4] = { 0x3EAC282Au, 0x6A4FDBC9u, 0x91F6D955u, 0x6C51F409u };
+static const uint32_t SN_CYC[4] = { 0xD74C17E3u, 0x6F9D6D8Au, 0xE402EEEAu, 0xB0F34E0Cu };   /* chapter cycles (Weather fix table) */
+static int season_active(uint32_t *set, uint32_t *cyc) {          /* sets[[0xD7970C8]].hash / .subs[[0xD7970CC]].hash */
+    uint64_t sets = 0, subs = 0; uint32_t si = 0, ci = 0; uint16_t ns = 0, nc = 0;
+    if (phys_rw(g_base + 0xD7970B8u, &sets, 8, 0) || !sets || phys_rw(g_base + 0xD7970C0u, &ns, 2, 0) ||
+        phys_rw(g_base + 0xD7970C8u, &si, 4, 0) || phys_rw(g_base + 0xD7970CCu, &ci, 4, 0) || si >= ns) return 0;
+    if (phys_rw(sets + si * 0x18ull, set, 4, 0) || phys_rw(sets + si * 0x18ull + 8, &subs, 8, 0) ||
+        phys_rw(sets + si * 0x18ull + 0x10, &nc, 2, 0) || !subs || ci >= nc) return 0;
+    return !phys_rw(subs + ci * 0x28ull, cyc, 4, 0);
+}
+static uint32_t g_sn_last = 0, g_sn_save_set = 0, g_sn_save_cyc = 0; static int64_t g_sn_next = 0;
+__attribute__((unused)) static void sn_tick(uint64_t obj, int weatherfix_on) {
+    if (!row_here(SNROW_TITLE_RVA, SNROW_TITLE)) return;
+    uint32_t v = field_u32(obj, SNROW_FIELD, "/data/vi-patch/snrow.init", 4), s = 0, c = 0;
+    if (v > 4) v = 4;
+    int have = season_active(&s, &c);
+    if (v == 0) {
+        if (g_sn_last) {                                            /* release */
+            if (weatherfix_on) { uint8_t z = 0; phys_rw(g_base + WFIX_KEY, &z, 1, 1); lg("Season row: back to the Weather fix"); }
+            else if (g_sn_save_set) { rq(RQ_CYCLE, g_sn_save_cyc); rq(RQ_SEASON, g_sn_save_set); lg("Season row: back to %08x/%08x", g_sn_save_set, g_sn_save_cyc); }
+        }
+        g_sn_last = 0; return;
+    }
+    if (!g_sn_last && have) { g_sn_save_set = s; g_sn_save_cyc = c; }   /* what to restore without the Weather fix */
+    uint32_t ws = SN_SET[v - 1], wc = SN_CYC[v - 1];
+    if (v != g_sn_last || (have && c != wc && now_ms() >= g_sn_next)) {
+        rq(RQ_CYCLE, wc); rq(RQ_SEASON, ws); g_sn_next = now_ms() + 5000;   /* cycle first, set hash last (the trigger) */
+        if (v != g_sn_last) lg("Season row: %u -> %08x/%08x (request)", v, ws, wc);
+    }
+    g_sn_last = v;
+}
+
+/* Weather / Time of Day are NOT kept between launches (user 2026-11-29). Their donor fields are real game settings the
+   game saves itself, so at every launch: clear them, and for 2 minutes clear them again if the game's saved value comes back. */
+static int64_t g_rows_t0; static uint32_t g_td0; static float g_wx0; static int g_rows_reset;
+static void rows_reset(uint64_t obj) {
+    int64_t t = now_ms(); uint32_t z = 0; float fz = 0, f = 0; uint32_t v = 0;
+    if (!g_rows_reset) {
+        g_rows_reset = 1; g_rows_t0 = t;
+        if (row_here(TDROW_TITLE_RVA, TDROW_TITLE) && !phys_rw(obj + TDROW_FIELD, &g_td0, 4, 0) && g_td0) { phys_rw(obj + TDROW_FIELD, &z, 4, 1); lg("Time row: saved value %u cleared", g_td0); }
+        if (row_here(WXROW_TITLE_RVA, WXROW_TITLE) && !phys_rw(obj + WXROW_FIELD, &g_wx0, 4, 0) && g_wx0 >= 0.5f) { phys_rw(obj + WXROW_FIELD, &fz, 4, 1); lg("Weather row: saved value cleared"); }
+        return;
+    }
+    if (t - g_rows_t0 > 120000) return;
+    if (g_td0 && row_here(TDROW_TITLE_RVA, TDROW_TITLE) && !phys_rw(obj + TDROW_FIELD, &v, 4, 0) && v == g_td0) phys_rw(obj + TDROW_FIELD, &z, 4, 1);
+    if (g_wx0 >= 0.5f && row_here(WXROW_TITLE_RVA, WXROW_TITLE) && !phys_rw(obj + WXROW_FIELD, &f, 4, 0) && f == g_wx0) phys_rw(obj + WXROW_FIELD, &fz, 4, 1);
+}
+static void vip_rows_tick(int weatherfix_on) {
+    uint64_t obj;
+    if (!g_game || !vireq_here() || !(obj = settings_obj())) return;
+    rows_reset(obj);
+    wx_tick(obj); td_tick(obj); (void)weatherfix_on;   /* Season row removed (user 2026-11-29) */
+}
+
+static int code_is(uint32_t rva, const char *hex) {       /* bytes at rva == hex ? */
+    uint8_t want[16], cur[16]; int n = (int)strlen(hex) / 2;
+    hexb(hex, want, sizeof want);
+    return n <= 16 && !phys_rw(g_base + rva, cur, n, 0) && !memcmp(cur, want, n);
+}
+/* ---- VI-PATCH tab ON/OFF rows (own rows, OWNTAB.md W3): value byte in our bss, the game never saves it.
+   First sight: the row shows the patch's current state (vipatch.txt). Then a change of the row switches the patch live,
+   with live-safe writes: No Vignette = one byte per site (jne -> jno, same target), No Dark Edges = load addresses only. */
+struct vtog { uint32_t title_rva; const char *key; uint32_t val_rva; const struct pline *l; int n; const struct pline *alt; int altn; const char *name; int cfg; };
+static const struct vtog TOG[] = {
+    { OWNTOG_TITLE_0, "vip_no_vignette",   OWNTOG_VAL_0, g3, 2, g3_xml, 2, "No Vignette", 0 },
+    { OWNTOG_TITLE_1, "vip_no_dark_edges", OWNTOG_VAL_1, gD, 5, NULL, 0, "No Dark Edges", 0 },
+    { OWNTOG_TITLE_2, "vip_no_dof",        OWNTOG_VAL_2, g4, 1, NULL, 0, "No depth of field", 0 },
+    { OWNTOG_TITLE_3, "vip_no_lens_flare", OWNTOG_VAL_3, gL, 3, NULL, 0, "No lens flare", 0 },
+    { OWNTOG_TITLE_4, "vip_uncensored",    OWNTOG_VAL_4, gU, 1, NULL, 0, "Uncensored", 0 },
+    { OWNTOG_TITLE_6, "vip_skip_logos",    OWNTOG_VAL_6, g5, 2, NULL, 0, "Skip intro logos", 1 },   /* start only: saved to vipatch.txt */
+};
+#define NTOG (int)(sizeof TOG / sizeof TOG[0])
+static int g_tog_last[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+static int lines_state(const struct pline *l, int n) { struct pgroup g = { "", 0, n, l }; return group_state(g_base, &g); }
+static int lines_write(const struct pline *l, int n, int on) {
+    for (int k = 0; k < n; k++) {
+        int i = on ? k : n - 1 - k;              /* on: caves/data first, jump last; off: jump back first */
+        static uint8_t b[256], c[256];
+        hexb(on ? l[i].new_ : l[i].orig, b, sizeof b);
+        if (phys_rw(g_base + l[i].rva, b, l[i].n, 1) || phys_rw(g_base + l[i].rva, c, l[i].n, 0) || memcmp(b, c, l[i].n)) return -1;
+    }
+    return 0;
+}
+static int cfg_index(const char *name) { for (int i = 0; i < (int)(sizeof GROUPS / sizeof GROUPS[0]); i++) if (!strcmp(GROUPS[i].name, name)) return i; return -1; }
+static int nocase_n(const char *a, const char *b, size_t n) {   /* no strncasecmp import on the PS5 */
+    for (size_t i = 0; i < n; i++) { char x = a[i], y = b[i]; if (x >= 'A' && x <= 'Z') x |= 0x20; if (y >= 'A' && y <= 'Z') y |= 0x20; if (x != y || !x) return 0; }
+    return 1;
+}
+/* rewrite one "name=v" line of vipatch.txt (the payload's own file; other lines are copied as they are) */
+static int cfg_set(const char *name, int v) {
+    static char in[16384], out[17000]; size_t n = 0, o = 0; int found = 0;
+    FILE *f = fopen(CFG, "r");
+    if (f) { n = fread(in, 1, sizeof in - 1, f); fclose(f); }
+    in[n] = 0;
+    for (char *l = in; *l; ) {
+        char *e = strchr(l, '\n'); size_t len = e ? (size_t)(e - l) + 1 : strlen(l);
+        char *k = l; while (*k == ' ' || *k == '\t') k++;
+        size_t nl = strlen(name);
+        if (*k != '#' && nocase_n(k, name, nl)) {
+            char *q = k + nl; while (*q == ' ' || *q == '\t') q++;
+            if (*q == '=') { o += (size_t)snprintf(out + o, sizeof out - o, "%s=%d\n", name, v); found = 1; l += len; continue; }
+        }
+        if (o + len < sizeof out) { memcpy(out + o, l, len); o += len; }
+        l += len;
+    }
+    if (!found) { if (o && out[o - 1] != '\n') out[o++] = '\n'; o += (size_t)snprintf(out + o, sizeof out - o, "%s=%d\n", name, v); }
+    if (!(f = fopen(CFG, "w"))) return -1;
+    fwrite(out, 1, o, f); fclose(f);
+    return 0;
+}
+static void tog_tick(void) {
+    for (int i = 0; i < NTOG; i++) {
+        const struct vtog *t = &TOG[i];
+        if (!row_here(t->title_rva, joaat_l(t->key))) { g_tog_last[i] = -1; continue; }
+        if (t->cfg) {                                                          /* start-only patch: the row = vipatch.txt */
+            int gi = cfg_index(t->name); if (gi < 0) continue;
+            uint8_t v = 0;
+            if (g_tog_last[i] < 0) { v = (uint8_t)g_on[gi]; phys_rw(g_base + t->val_rva, &v, 1, 1); g_tog_last[i] = g_on[gi]; continue; }
+            if (phys_rw(g_base + t->val_rva, &v, 1, 0) || (v != 0) == g_tog_last[i]) continue;
+            g_tog_last[i] = v != 0; g_on[gi] = v != 0;
+            int r = cfg_set(t->name, v != 0);
+            lg("%s row: %s from the next start%s", t->name, v ? "on" : "off", r ? " (vipatch.txt NOT written)" : "");
+            if (!r) notify("%s %s (next start)", t->name, v ? "on" : "off");
+            continue;
+        }
+        int st = lines_state(t->l, t->n), on = st == S_DONE;
+        if (t->alt && lines_state(t->alt, t->altn) == S_DONE) on = 1;          /* vipatch.txt form of the patch */
+        uint8_t v = 0;
+        if (g_tog_last[i] < 0) { v = (uint8_t)on; phys_rw(g_base + t->val_rva, &v, 1, 1); g_tog_last[i] = on; continue; }
+        if (phys_rw(g_base + t->val_rva, &v, 1, 0)) continue;
+        int want = v != 0;
+        if (want == g_tog_last[i]) continue;
+        g_tog_last[i] = want;
+        if (want == on) continue;
+        int r;
+        if (want) r = st == S_ORIG ? lines_write(t->l, t->n, 1) : -1;
+        else if (st == S_DONE) r = lines_write(t->l, t->n, 0);
+        else r = lines_write(t->alt, t->altn, 0);                             /* vipatch.txt form: back to the originals */
+        lg("%s row: %s%s", t->name, want ? "on" : "off", r ? " (FAILED: bytes not as expected)" : "");
+        if (!r) {
+            notify("%s %s", t->name, want ? "on" : "off");
+            int gi = cfg_index(t->name);                                         /* keep it for the next start too */
+            if (gi >= 0 && g_on[gi] != want) { g_on[gi] = want; if (cfg_set(t->name, want)) lg("  vipatch.txt NOT written"); }
+        }
+    }
+}
+/* ---- Ultrawide row (0 off, 1 = 21:9, 2 = 32:9), switched live. The aspect is an immediate in the UW cave (two copies);
+   the shared projection hook 0x196C03C is pointed at the UW cave or back at the FOV cave (rel32 only = live safe).
+   Only the first switch-on of a session installs the cave (not running yet) and the 8-byte site 0xA7A30C. Off = 16:9 (neutral). */
+#define UW_CAVE  0x8F6A220u
+#define FOV_HOOK 0x8F6A2C1u
+#define UW_SITE  0x196C03Cu
+static const uint32_t UW_ASP[3] = { 0x3FE38E39u, 0x40155555u, 0x40638E39u };   /* 16:9, 21:9 (2.333), 32:9 (3.556) */
+static int g_uw_last = -1;
+static int32_t rel5(uint32_t site, uint32_t to) { return (int32_t)(to - (site + 5)); }
+static void uw_tick(void) {
+    if (!row_here(OWNTOG_TITLE_5, joaat_l("vip_ultrawide"))) { g_uw_last = -1; return; }
+    uint8_t s[8]; int32_t rel = 0; uint32_t imm = 0, v = 0;
+    if (phys_rw(g_base + UW_SITE, s, 8, 0) || phys_rw(g_base + UW_CAVE + 0x11, &imm, 4, 0)) return;
+    memcpy(&rel, s + 1, 4);
+    int to_uw = s[0] == 0xE9 && rel == rel5(UW_SITE, UW_CAVE);
+    int cur = to_uw ? (imm == UW_ASP[2] ? 2 : imm == UW_ASP[1] ? 1 : 0) : 0;
+    if (g_uw_last < 0) { v = (uint32_t)cur; phys_rw(g_base + OWNTOG_VAL_5, &v, 4, 1); g_uw_last = cur; return; }
+    if (phys_rw(g_base + OWNTOG_VAL_5, &v, 4, 0)) return;
+    if (v > 2) { v = 2; phys_rw(g_base + OWNTOG_VAL_5, &v, 4, 1); }
+    if ((int)v == g_uw_last) return;
+    g_uw_last = (int)v;
+    if ((int)v == cur) return;
+    int r = 0; uint32_t a = UW_ASP[v];
+    if (v) {
+        if (lines_state(&gW21[0], 1) == S_ORIG) r |= lines_write(&gW21[0], 1, 1);          /* cave (not running yet) */
+        r |= phys_rw(g_base + UW_CAVE + 0x11, &a, 4, 1) | phys_rw(g_base + UW_CAVE + 0x3F, &a, 4, 1);
+        if (lines_state(&gW21[2], 1) == S_ORIG) r |= lines_write(&gW21[2], 1, 1);          /* aspect site 0xA7A30C, once */
+        if (!to_uw) {
+            if (s[0] == 0xE9) { int32_t nr = rel5(UW_SITE, UW_CAVE); r |= phys_rw(g_base + UW_SITE + 1, &nr, 4, 1); }
+            else r |= lines_write(&gW21[1], 1, 1);
+        }
+    } else {
+        r |= phys_rw(g_base + UW_CAVE + 0x11, &a, 4, 1) | phys_rw(g_base + UW_CAVE + 0x3F, &a, 4, 1);   /* 16:9 = neutral */
+        if (lines_state(gV, 2) == S_DONE) { int32_t nr = rel5(UW_SITE, FOV_HOOK); r |= phys_rw(g_base + UW_SITE + 1, &nr, 4, 1); }
+        else r |= lines_write(&gW21[1], 1, 0);
+    }
+    static const char *UWN[3] = { "off", "21:9", "32:9" };
+    lg("Ultrawide row: %s%s", UWN[v], r ? " (FAILED)" : "");
+    if (!r) {
+        notify("Ultrawide %s", UWN[v]);
+        int i21 = cfg_index("Ultrawide 21:9"), i32 = cfg_index("Ultrawide 32:9");   /* keep it for the next start too */
+        if (i21 >= 0 && g_on[i21] != (v == 1)) { g_on[i21] = v == 1; cfg_set("Ultrawide 21:9", v == 1); }
+        if (i32 >= 0 && g_on[i32] != (v == 2)) { g_on[i32] = v == 2; cfg_set("Ultrawide 32:9", v == 2); }
+    }
+}
+static void rows_tick(void) {
+    vip_rows_tick(code_is(0x151bf25u, "e9d6e4a407cccc"));   /* Weather fix 3.3 site in place */
+    tog_tick();
+    uw_tick();
+}
 /* ------------------------------------------------------------ resident loop: fov.txt, with or without the game */
 /* once a second: read fov.txt and (game running + cave present) write a new value */
 static void fov_tick(void) {
     int t, p; fov_read(&t, &p);
+    if (g_game) rows_tick();
+    /* FOV menu row removed (user 2026-11-29: value not stable); FOV follows fov.txt only */
     if (!g_game || !g_cave || (t == g_mem_t && p == g_mem_p)) return;
     int first = !g_mem_t;
     if (!fov_write(t, p)) {
@@ -290,7 +589,7 @@ static void fov_tick(void) {
    Any other content there (e.g. the v1 slider test cave) = nothing is written. */
 static void game_loop(pid_t pid, uint64_t base, const struct pgroup *fovg) {
     int64_t cave_at = 0;
-    g_pid = pid; g_base = base; g_game = 1; g_cave = 0; g_mem_t = g_mem_p = 0;
+    g_pid = pid; g_base = base; g_game = 1; g_cave = 0; g_mem_t = g_mem_p = 0; g_own_last = 0xffffffffu; memset(g_tog_last, 0xff, sizeof g_tog_last); g_uw_last = -1; g_rows_reset = 0; g_wx_last = 0; g_td_last = 0; g_sn_last = 0;
     for (;;) {
         int64_t t0 = now_ms();
         if (find_gta() != g_pid) break;
@@ -338,6 +637,11 @@ static uint64_t patch_game(pid_t pid, int n) {
     for (int i = 0; i < n; i++) {
         const struct pgroup *g = &GROUPS[i];
         if (!g_on[i]) continue;
+        if (g->l == gV) {                 /* FOV and Ultrawide share the projection hook: Ultrawide wins */
+            int uw = 0;
+            for (int j = 0; j < n; j++) if (g_on[j] && (GROUPS[j].l == gW21 || GROUPS[j].l == gW32)) uw = 1;
+            if (uw) { lg("%s: off (an Ultrawide patch is on; they can't be used together)", g->name); continue; }
+        }
         if (g->l == g_names && base != 0x400000) { lg("%s: SKIPPED (eboot base is not 0x400000)", g->name); skipped++; continue; }
         if (st[i] == S_ORIG) st[i] = group_state(base, g);   /* re-check: an earlier patch may share these bytes */
         if (st[i] == S_DONE) { lg("%s: already in place", g->name); already++; continue; }

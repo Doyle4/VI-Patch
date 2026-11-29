@@ -6,7 +6,8 @@
 
 <p align="center">
   <code>PPSA38500</code> &nbsp;&middot;&nbsp;
-  <code>v01.002.001</code>
+  <code>v01.002.001</code> &nbsp;&middot;&nbsp;
+  <code>v01.002.002</code>
 </p>
 
 ---
@@ -23,6 +24,12 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 - **1080p**: renders the game at 1080p instead of 1440p. Works on its own (30 FPS) or together with 60 FPS.
 
+- **720p**: renders at 720p instead of 1440p, Use it together with 60 FPS.
+
+- **PS5 Pro (TAA / PSSR) preset**: The game uses the base PS5 graphics preset, for more FPS. **with TAA** gives the most FPS; **with PSSR** keeps the Pro's PSSR upscaler Use only one. Made By [Criminal](https://github.com/TheaCriminal) and Raul.
+
+- **Ultrawide 21:9 / 32:9**: for ultrawide monitors. The game renders 21:9 or 32:9 squeezed into the 16:9 signal (the PS5 only outputs 16:9), and your monitor stretches it back. Not compatible with Third person FOV patch.
+
 - **Weather fix**: on version 01.002.001 the weather gets stuck on sunny days (a game bug). This brings back rain, storms, hurricanes, fog and the four seasons.
 
 - **Weather fix Classic**: the first Weather fix. Rain, storms, fog and all seasons come back, without following the story chapters. Use this **or** Weather fix, not both.
@@ -37,15 +44,17 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 - **Mandy replaces Lucia**: Lucia becomes Mandy, with her own face, body and outfits. **WORKS ONLY IN NEW GAME**
 
-- **Unlock hidden settings**: shows the settings game hide in the menu. **Camera → First Person** (field of view and in vehicles, head bob, camera auto level, first person in cover / vehicles / ragdoll, hood camera, underwater) and **Controller → First Person Aim and Look** (first-person look and aim sensitivity and acceleration, plus mouse settings).
+- **Vicky replaces Lucia**: Lucia becomes Vicky, with her own face and default outfit. Just a model swap, expect bugs. **WORKS ONLY IN NEW GAME**.
 
-- **Third person FOV**: a wider or closer third-person view, set in `/data/vi-patch/fov.txt` and can be changed while you play. For first person, use the game's own slider (Unlock hidden settings).
+- **Unlock hidden settings**: shows the settings game hide in the menu. **Camera → First Person** field of view and in vehicles, head bob, camera auto level, first person in cover / vehicles / ragdoll, hood camera, underwater and **Controller → First Person Aim and Look** first-person look and aim sensitivity and acceleration, plus mouse settings.
+
+- **Third person FOV**: a wider or closer third-person view, set in `/data/vi-patch/fov.txt` and can be changed while you play.
 
 - **No clothing**: hold **D-pad Down** and press **R3** to take the clothes off. Do it again to put them back on. Works on Jason and Lucia.
 
 - **No Vignette**: no dark corners when you drive fast or aim.
 
-- **No Dark Edges**: removes the darkening at the top, bottom and sides of the screen
+- **No Dark Edges**: removes the darkening at the top, bottom and sides of the screen.
 
 - **No depth of field**: turns off the depth of field effect.
 
@@ -83,6 +92,7 @@ You need a PS5 with **[PS Patch System](https://github.com/illusionyy/ps-patch-s
 > Weather fix=1
 > No clothing=0
 > Mandy replaces Lucia=0
+> Vicky replaces Lucia=0
 > Close game fix=0
 > 40 FPS=0 (Needs 120 Hz forced on in PS Patch System settings, for the payload same as XML.)
 > Uncensored=0
@@ -90,10 +100,15 @@ You need a PS5 with **[PS Patch System](https://github.com/illusionyy/ps-patch-s
 > Weather fix Classic=0
 > No Dark Edges=0
 > Unlock hidden settings=1
+> PS5 preset on PS5 Pro with PSSR=0
+> PS5 preset on PS5 Pro with TAA=0
+> 720p=0
+> Ultrawide 21:9=0
+> Ultrawide 32:9=0
 > ```
 
 > [!IMPORTANT]
-> The patches are made for game version **01.002.001** only.
+> The patches are made for game version **01.002.001** and **01.002.002** only.
 
 ---
 
@@ -102,7 +117,7 @@ You need a PS5 with **[PS Patch System](https://github.com/illusionyy/ps-patch-s
 - **[PS Patch System](https://github.com/illusionyy/ps-patch-system)** by illusionyy: the patch loader
 - **[Eizovoid](https://github.com/Eizovoid/gta-vi-ps5-patches)**: the Close game fix
 - **[idarius](https://github.com/idarius)** & **[TaPiOn-](https://github.com/TaPiOn-)**: findings behind the Weather fix
-- **Criminal**: the 60 FPS patch and the frame-time fix for 40 FPS
+- **Criminal**: the 60 FPS patch, the frame-time fix and the PS5 Pro presets
 - **[HSgod](https://github.com/HSgod/ps5-fpsunlocker-gta6)**: research on the 30 FPS cap and the render resolution also the frame-rate setters
 - **[OverkillLabs3](https://github.com/OverkillLabs3)**: the research and patch behind No Dark Edges
 - **[Kemerd / VIctory](https://github.com/Kemerd/VIctory-NVIDIA-RT)**: the projection method used by the FOV patch
