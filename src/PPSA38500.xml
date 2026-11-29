@@ -188,4 +188,18 @@
       <Line Type="bytes" Address="0x0887b8a4" Value="400fb6cf80cd1090" />
     </PatchList>
   </Metadata>
+  <Metadata Title="Grand Theft Auto VI" Name="Ultrawide 21:9" Note="For 21:9 ultrawide monitors: the game renders 21:9 squeezed into the 16:9 signal, and your monitor stretches it back to the full width. Set the monitor aspect ratio to Full wide / stretch. Use only one Ultrawide patch." Author="ZiZc3, Kemerd (VIctory)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0936a220" Value="c5f97ec82d2301df3f3d2c1a09007709b855551540c5f96ec8c5fa118bdc060000e9fe1da0f8c5fa100dca188505c5f97ec82d2301df3f3d2c1a09007709b855551540c5f96ec8e9a800b1f7" />
+      <Line Type="bytes" Address="0x01d6c03c" Value="e9dfe15f070f1f00" />
+      <Line Type="bytes" Address="0x00e7a30c" Value="e935ff4e080f1f00" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="Grand Theft Auto VI" Name="Ultrawide 32:9" Note="For 32:9 ultrawide monitors: the game renders 32:9 squeezed into the 16:9 signal, and your monitor stretches it back to the full width. Set the monitor aspect ratio to Full wide / stretch. Use only one Ultrawide patch." Author="ZiZc3, Kemerd (VIctory)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0936a220" Value="c5f97ec82d2301df3f3d2c1a09007709b8398e6340c5f96ec8c5fa118bdc060000e9fe1da0f8c5fa100dca188505c5f97ec82d2301df3f3d2c1a09007709b8398e6340c5f96ec8e9a800b1f7" />
+      <Line Type="bytes" Address="0x01d6c03c" Value="e9dfe15f070f1f00" />
+      <Line Type="bytes" Address="0x00e7a30c" Value="e935ff4e080f1f00" />
+    </PatchList>
+  </Metadata>
 </Patch>

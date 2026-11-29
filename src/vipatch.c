@@ -338,6 +338,11 @@ static uint64_t patch_game(pid_t pid, int n) {
     for (int i = 0; i < n; i++) {
         const struct pgroup *g = &GROUPS[i];
         if (!g_on[i]) continue;
+        if (g->l == gV) {                 /* FOV and Ultrawide share the projection hook: Ultrawide wins */
+            int uw = 0;
+            for (int j = 0; j < n; j++) if (g_on[j] && (GROUPS[j].l == gW21 || GROUPS[j].l == gW32)) uw = 1;
+            if (uw) { lg("%s: off (an Ultrawide patch is on; they can't be used together)", g->name); continue; }
+        }
         if (g->l == g_names && base != 0x400000) { lg("%s: SKIPPED (eboot base is not 0x400000)", g->name); skipped++; continue; }
         if (st[i] == S_ORIG) st[i] = group_state(base, g);   /* re-check: an earlier patch may share these bytes */
         if (st[i] == S_DONE) { lg("%s: already in place", g->name); already++; continue; }
