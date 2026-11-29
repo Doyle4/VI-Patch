@@ -23,6 +23,8 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 - **1080p**: renders the game at 1080p instead of 1440p. Works on its own (30 FPS) or together with 60 FPS.
 
+- **720p**: renders at 720p instead of 1440p, Use it together with 60 FPS.
+
 - **PS5 Pro (TAA / PSSR) preset**: The game uses the base PS5 graphics preset, for more FPS. **with TAA** gives the most FPS; **with PSSR** keeps the Pro's PSSR upscaler Use only one. Made By [Criminal](https://github.com/TheaCriminal) and Raul.
 
 - **Weather fix**: on version 01.002.001 the weather gets stuck on sunny days (a game bug). This brings back rain, storms, hurricanes, fog and the four seasons.
@@ -94,6 +96,7 @@ You need a PS5 with **[PS Patch System](https://github.com/illusionyy/ps-patch-s
 > Unlock hidden settings=1
 > PS5 preset on PS5 Pro with PSSR=0
 > PS5 preset on PS5 Pro with TAA=0
+> 720p=0
 > ```
 
 > [!IMPORTANT]
