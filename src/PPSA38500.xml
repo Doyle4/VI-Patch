@@ -3,14 +3,23 @@
   <TitleID>
     <ID>PPSA38500</ID>
   </TitleID>
-  <Metadata Title="Grand Theft Auto VI" Name="60 FPS" Note="Removes the 30 fps cap. Needs a 120 Hz screen and 120 Hz forced on in PS Patch System settings." Author="Criminal" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+  <Metadata Title="Grand Theft Auto VI" Name="Unlock FPS" Note="60 fps at 60 hz or 120 fps at 120 hz forced on in PS Patch System settings. Use only one FPS setting." Author="ZiZc3, Criminal, HSgod" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x045ec831" Value="9090909090909090" />
+      <Line Type="bytes" Address="0x04373ef3" Value="9090909090909090" />
+      <Line Type="bytes" Address="0x0afab4a0" Value="3ec3ae39" />
+      <Line Type="bytes" Address="0x04373e51" Value="b83c00000090" />
+      <Line Type="bytes" Address="0x044d2be1" Value="b83c0000006690" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="Grand Theft Auto VI" Name="60 FPS" Note="Removes the 30 fps cap. Needs a 120 Hz screen and 120 Hz forced on in PS Patch System settings. Use only one FPS setting." Author="Criminal" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x045ec831" Value="9090909090909090" />
       <Line Type="bytes" Address="0x04373ef3" Value="9090909090909090" />
       <Line Type="bytes" Address="0x0afab4a0" Value="3ec3ae39" />
     </PatchList>
   </Metadata>
-  <Metadata Title="Grand Theft Auto VI" Name="40 FPS" Note="Locks the game at a steady 40 FPS. Needs a 120 Hz screen and 120 Hz forced on in PS Patch System settings. Use this OR 60 FPS, not both." Author="ZiZc3, Criminal, HSgod" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+  <Metadata Title="Grand Theft Auto VI" Name="40 FPS" Note="Locks the game at a steady 40 FPS. Needs a 120 Hz screen and 120 Hz forced on in PS Patch System settings. Use only one FPS setting." Author="ZiZc3, Criminal, HSgod" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x04373e51" Value="b82800000090" />
       <Line Type="bytes" Address="0x044d2be1" Value="b8280000006690" />
