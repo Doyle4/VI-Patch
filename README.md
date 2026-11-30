@@ -18,6 +18,8 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 ## Patches
 
+- **Unlock FPS**: 60 FPS at 60 Hz, or 120 FPS at 120 Hz (forced on in PS Patch System settings).
+
 - **60 FPS**: removes the 30 fps cap. Needs 120 Hz forced on in PS Patch System settings.
 
 - **40 FPS**: locks the game at a steady 40 FPS. Needs 120 Hz output (forced on in PS Patch System settings).
@@ -55,6 +57,8 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 - **No Vignette**: no dark corners when you drive fast or aim.
 
 - **No Dark Edges**: removes the darkening at the top, bottom and sides of the screen.
+
+- **No Motion Blur**: fully removes the motion blur, The game's own setting only lowers it.
 
 - **No depth of field**: turns off the depth of field effect.
 
