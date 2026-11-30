@@ -16,9 +16,13 @@
  * XML FOV / Ultrawide v0.4 entry) it reads /data/vi-patch/fov.txt once a second: fov=<30..400> (third person,
  * percent of tan(FOV/2)) and fov_fp=<30..400> (first person). A change is written live as two u32 values
  * (RVA 0xE7C7F80 / 0xE7C7F88), 4 bytes each.
+ *
+ * Freecam 1.0 by SoftCastleCode (group off by default): R3 + D-pad Left = free camera (asm/freecam.asm). The base speed lives in
+ * /data/vi-patch/freecam.txt (speed=, look=); D-pad Up / Down change it in game and the payload saves it back.
  * The FOV cave (fov\fov.asm) uses the method of Kemerd / VIctory-NVIDIA-RT (GPL-3).
  */
 #include <signal.h>
+#include <stddef.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -155,7 +159,7 @@ static void load_config(int n) {
                        "# 1080p = render at 1080p instead of 1440p (use with 60 FPS for a steadier frame rate).\n"
                        "# 40 FPS needs 120 Hz output (PS Patch System running with 120 Hz forced on); on 60 Hz it gives 20.\n"
                        "# Use 60 FPS OR 40 FPS, not both.\n"
-                       "# First person: R3 + D-pad Right. No clothing: R3 + D-pad Down.\n"
+                       "# First person: R3 + D-pad Right. No clothing: R3 + D-pad Down. Freecam: R3 + D-pad Left.\n"
                        "# FOV: field of view from fov.txt (third person, fov=150), changed live while you play.\n\n");
             for (int i = 0; i < n; i++) fprintf(f, "%s=%d\n", GROUPS[i].name, GROUPS[i].def);
             fclose(f);
@@ -589,11 +593,74 @@ static void mb_tick(void) {
     }
     g_mb_on = on;
 }
+/* Freecam (asm/freecam.asm, R3 + D-pad Left): the cave keeps its state at FC_S (bss tail). Once per game start the
+   payload gives it the speed / look values of freecam.txt; when D-pad Up / Down change the speed in game it is saved
+   back. On / off is shown as a notification, and the hook counters go to the log (H_CAM has to count every frame). */
+#define FC_S     0xE7C7E00u
+#define FCCFG    DIR_ "/freecam.txt"
+struct fcst { uint32_t on, prev, npad, ncam, ncamon, supp; float yaw, pitch, pos[4], right[4], fwd[4], up[4], speed, look; uint32_t ntog; };
+static int g_fc_init; static uint32_t g_fc_tog; static float g_fc_speed, g_fc_look;
+static void fc_save(float speed, float look) {
+    FILE *f = fopen(FCCFG, "w");
+    if (!f) return;
+    fprintf(f, "# VI-Patch Freecam (R3 + D-pad Left). Left stick move, right stick look, R1 / L1 up / down,\n"
+               "# R2 faster (x5), L2 slower (x0.1), D-pad Up / Down speed x2 / /2 (saved here).\n"
+               "# speed = metres per second (0.25 to 128), look = turn speed in radians per second.\n"
+               "speed=%.2f\nlook=%.2f\n", (double)speed, (double)look);
+    fclose(f);
+}
+static void fc_read(float *speed, float *look) {
+    *speed = 5.0f; *look = 2.0f;
+    FILE *f = fopen(FCCFG, "r");
+    if (!f) { fc_save(*speed, *look); return; }
+    char b[128];
+    while (fgets(b, sizeof b, f)) {
+        char *k = b; while (*k == ' ' || *k == '\t') k++;
+        if (*k == '#' || !strchr(k, '=')) continue;
+        float v = (float)atof(strchr(k, '=') + 1);
+        if (keyis(k, "speed") && v > 0) *speed = v < 0.25f ? 0.25f : v > 128.0f ? 128.0f : v;
+        if (keyis(k, "look") && v > 0) *look = v > 20.0f ? 20.0f : v;
+    }
+    fclose(f);
+}
+static void fc_tick(void) {
+    const struct pgroup *g = NULL;
+    for (int i = 0; i < (int)(sizeof GROUPS / sizeof GROUPS[0]); i++) if (GROUPS[i].l == gFC) g = &GROUPS[i];
+    if (!g || group_state(g_base, g) != S_DONE) return;
+    struct fcst s;
+    if (phys_rw(g_base + FC_S, &s, sizeof s, 0)) return;
+    if (!g_fc_init) {
+        fc_read(&g_fc_speed, &g_fc_look);
+        phys_rw(g_base + FC_S + offsetof(struct fcst, speed), &g_fc_speed, 4, 1);
+        phys_rw(g_base + FC_S + offsetof(struct fcst, look), &g_fc_look, 4, 1);
+        g_fc_init = 1; g_fc_tog = s.ntog;
+        lg("Freecam: speed %.2f m/s, look %.2f rad/s", (double)g_fc_speed, (double)g_fc_look);
+        return;
+    }
+    static int every; static uint32_t last_pad = 0xffffffffu, last_cam;
+    if (++every >= 10 && (s.npad != last_pad || s.ncam != last_cam)) {   /* both hooks must count every frame */
+        lg("Freecam hooks: pad %u (+%u), camera %u (+%u) in ~10 s, held %08x, %s", s.npad, s.npad - last_pad,
+           s.ncam, s.ncam - last_cam, s.prev, s.on ? "on" : "off");
+        every = 0; last_pad = s.npad; last_cam = s.ncam;
+    }
+    if (s.ntog != g_fc_tog) {
+        g_fc_tog = s.ntog;
+        if (s.on) notify("Freecam on\nL stick move, R stick look\nR1 / L1 up / down, R2 fast, L2 slow\n"
+                         "D-pad Up / Down speed x2 / /2 (%.2g m/s)\nR3 + Left: back", (double)s.speed);
+        else notify("Freecam off");
+        lg("Freecam %s: hooks pad %u, camera %u (%u while on)", s.on ? "on" : "off", s.npad, s.ncam, s.ncamon);
+    }
+    if (s.speed > 0 && s.speed != g_fc_speed) {
+        g_fc_speed = s.speed; fc_save(g_fc_speed, g_fc_look);
+        lg("Freecam: speed %.2f m/s (saved)", (double)g_fc_speed);
+    }
+}
 static void rows_tick(void) {
     vip_rows_tick(code_is(0x151bf25u, "e9d6e4a407cccc"));   /* Weather fix 3.3 site in place */
     tog_tick();
     uw_tick();
     mb_tick();
+    fc_tick();
 }
 /* ------------------------------------------------------------ resident loop: fov.txt, with or without the game */
 /* once a second: read fov.txt and (game running + cave present) write a new value */
@@ -613,7 +680,7 @@ static void fov_tick(void) {
    Any other content there (e.g. the v1 slider test cave) = nothing is written. */
 static void game_loop(pid_t pid, uint64_t base, const struct pgroup *fovg) {
     int64_t cave_at = 0;
-    g_pid = pid; g_base = base; g_game = 1; g_cave = 0; g_mem_t = g_mem_p = 0; g_own_last = 0xffffffffu; memset(g_tog_last, 0xff, sizeof g_tog_last); g_uw_last = -1; g_mb_on = -1; g_mb_saved = 0; g_rows_reset = 0; g_wx_last = 0; g_td_last = 0; g_sn_last = 0;
+    g_pid = pid; g_base = base; g_game = 1; g_cave = 0; g_mem_t = g_mem_p = 0; g_own_last = 0xffffffffu; memset(g_tog_last, 0xff, sizeof g_tog_last); g_uw_last = -1; g_mb_on = -1; g_mb_saved = 0; g_rows_reset = 0; g_wx_last = 0; g_td_last = 0; g_sn_last = 0; g_fc_init = 0;
     for (;;) {
         int64_t t0 = now_ms();
         if (find_gta() != g_pid) break;

@@ -54,6 +54,8 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 - **No clothing**: hold **D-pad Down** and press **R3** to take the clothes off. Do it again to put them back on. Works on Jason and Lucia.
 
+- **Freecam**: press **R3** + **D-pad Left** to fly the camera freely, and again to go back. **Left stick** moves, **right stick** looks, **R1** / **L1** go up / down, hold **R2** to go faster or **L2** to go slower, **D-pad Up** / **Down** double or halve the speed (with the payload it is kept in `/data/vi-patch/freecam.txt`). The game keeps running and the character stays where it is. Made by [SoftCastleCode](https://github.com/SoftCastleCode).
+
 - **No Vignette**: no dark corners when you drive fast or aim.
 
 - **No Dark Edges**: removes the darkening at the top, bottom and sides of the screen.
@@ -110,6 +112,7 @@ You need a PS5 with **[PS Patch System](https://github.com/illusionyy/ps-patch-s
 > 720p=0
 > Ultrawide 21:9=0
 > Ultrawide 32:9=0
+> Freecam=0
 > ```
 
 > [!IMPORTANT]
@@ -126,3 +129,4 @@ You need a PS5 with **[PS Patch System](https://github.com/illusionyy/ps-patch-s
 - **[HSgod](https://github.com/HSgod/ps5-fpsunlocker-gta6)**: research on the 30 FPS cap and the render resolution also the frame-rate setters
 - **[OverkillLabs3](https://github.com/OverkillLabs3)**: the research and patch behind No Dark Edges
 - **[Kemerd / VIctory](https://github.com/Kemerd/VIctory-NVIDIA-RT)**: the projection method used by the FOV patch
+- **[SoftCastleCode](https://github.com/SoftCastleCode)**: the Freecam
