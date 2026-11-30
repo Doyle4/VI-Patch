@@ -1,6 +1,6 @@
 /* VI-Patch Payload -- applies VI-Patch patches to Grand Theft Auto VI (PPSA38500 v01.002.001) without PS Patch System.
  *
- * Patches: 60 FPS, First person (R3 + D-pad Right), No Vignette, No depth of field, Skip intro logos, Weather fix.
+ * Patches: 60 FPS, First person (R3 + D-pad Right), No Vignette, No depth of field, No Motion Blur, Skip intro logos, Weather fix.
  *
  * Send it BEFORE starting the game (needed for Skip intro logos). 1.6 stays running (until rest mode / power off):
  * at every GTA VI launch it reads vipatch.txt, checks the original 01.002.001 bytes of every line, writes each patch
@@ -36,9 +36,13 @@
 #include <sys/user.h>
 #include <ps5/kernel.h>
 #include <ps5/klog.h>
+#ifdef PRIVATE
+#include "patches_private.h"
+#else
 #include "patches.h"
+#endif
 
-#define VERSION   "1.7"
+#define VERSION   "1.7.5"
 #define DIR_      "/data/vi-patch"
 #define TITLE     "PPSA38500"
 #define LOCK_PORT 47991
@@ -444,6 +448,7 @@ static const struct vtog TOG[] = {
     { OWNTOG_TITLE_2, "vip_no_dof",        OWNTOG_VAL_2, g4, 1, NULL, 0, "No depth of field", 0 },
     { OWNTOG_TITLE_3, "vip_no_lens_flare", OWNTOG_VAL_3, gL, 3, NULL, 0, "No lens flare", 0 },
     { OWNTOG_TITLE_4, "vip_uncensored",    OWNTOG_VAL_4, gU, 1, NULL, 0, "Uncensored", 0 },
+    { OWNTOG_TITLE_7, "vip_no_motion_blur", OWNTOG_VAL_7, gMB, 2, NULL, 0, "No Motion Blur", 0 },
     { OWNTOG_TITLE_6, "vip_skip_logos",    OWNTOG_VAL_6, g5, 2, NULL, 0, "Skip intro logos", 1 },   /* start only: saved to vipatch.txt */
 };
 #define NTOG (int)(sizeof TOG / sizeof TOG[0])
@@ -566,10 +571,29 @@ static void uw_tick(void) {
         if (i32 >= 0 && g_on[i32] != (v == 2)) { g_on[i32] = v == 2; cfg_set("Ultrawide 32:9", v == 2); }
     }
 }
+/* No Motion Blur: gMB only stops the settings loader, which ran at boot, so the two strength floats it wrote
+   (3rd person, first person) are zeroed here while the patch is on and given back when it goes off. */
+#define MB_STR 0xC62C408u
+static float g_mb_save[2]; static int g_mb_saved, g_mb_on = -1;
+static void mb_tick(void) {
+    float f[2], z[2] = { 0.0f, 0.0f };
+    int on = lines_state(gMB, 2) == S_DONE;
+    if (phys_rw(g_base + MB_STR, f, 8, 0)) return;
+    if (on && (f[0] != 0.0f || f[1] != 0.0f)) {
+        if (!g_mb_saved) { memcpy(g_mb_save, f, 8); g_mb_saved = 1; }
+        phys_rw(g_base + MB_STR, z, 8, 1);
+    } else if (!on && g_mb_on == 1 && f[0] == 0.0f && f[1] == 0.0f) {
+        float d[2] = { 0.2f, 0.2f };                         /* visualsettings default when nothing was saved */
+        phys_rw(g_base + MB_STR, g_mb_saved ? g_mb_save : d, 8, 1);
+        g_mb_saved = 0;
+    }
+    g_mb_on = on;
+}
 static void rows_tick(void) {
     vip_rows_tick(code_is(0x151bf25u, "e9d6e4a407cccc"));   /* Weather fix 3.3 site in place */
     tog_tick();
     uw_tick();
+    mb_tick();
 }
 /* ------------------------------------------------------------ resident loop: fov.txt, with or without the game */
 /* once a second: read fov.txt and (game running + cave present) write a new value */
@@ -589,7 +613,7 @@ static void fov_tick(void) {
    Any other content there (e.g. the v1 slider test cave) = nothing is written. */
 static void game_loop(pid_t pid, uint64_t base, const struct pgroup *fovg) {
     int64_t cave_at = 0;
-    g_pid = pid; g_base = base; g_game = 1; g_cave = 0; g_mem_t = g_mem_p = 0; g_own_last = 0xffffffffu; memset(g_tog_last, 0xff, sizeof g_tog_last); g_uw_last = -1; g_rows_reset = 0; g_wx_last = 0; g_td_last = 0; g_sn_last = 0;
+    g_pid = pid; g_base = base; g_game = 1; g_cave = 0; g_mem_t = g_mem_p = 0; g_own_last = 0xffffffffu; memset(g_tog_last, 0xff, sizeof g_tog_last); g_uw_last = -1; g_mb_on = -1; g_mb_saved = 0; g_rows_reset = 0; g_wx_last = 0; g_td_last = 0; g_sn_last = 0;
     for (;;) {
         int64_t t0 = now_ms();
         if (find_gta() != g_pid) break;
