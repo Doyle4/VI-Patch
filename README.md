@@ -92,6 +92,7 @@ You need a PS5 with **[PS Patch System](https://github.com/illusionyy/ps-patch-s
 > No Vignette=0
 > No depth of field=0
 > No lens flare=0
+> No Motion Blur=0
 > Skip intro logos=0
 > Weather fix=1
 > No clothing=0
