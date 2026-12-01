@@ -39,6 +39,7 @@
 #include <sys/user.h>
 #include <ps5/kernel.h>
 #include <ps5/klog.h>
+#include "colorfilter.h"   /* before patches.h: CF_PRESETS uses struct cf_preset */
 #ifdef PRIVATE
 #include "patches_private.h"
 #else
@@ -163,7 +164,8 @@ static void load_config(int n) {
                        "# First person: R3 + D-pad Right. No clothing: R3 + D-pad Down. Freecam: R3 + D-pad Left.\n"
                        "# Radio: L3 + D-pad Right/Left = next/previous song on Custom.\n"
                        "# FOV: field of view from fov.txt (third person, fov=150), changed live while you play.\n"
-                       "# Radio: music in /data/vi-patch/radio or USB:/radio plays on the Custom station of the radio wheel.\n\n");
+                       "# Radio: music in /data/vi-patch/radio or USB:/radio plays on the Custom station of the radio wheel.\n"
+                       "# Color filter: Color filter and Filter strength rows in the VI-PATCH tab (colorfilter.txt).\n\n");
             for (int i = 0; i < n; i++) fprintf(f, "%s=%d\n", GROUPS[i].name, GROUPS[i].def);
             fclose(f);
         }
@@ -1142,6 +1144,89 @@ static void rc_fast(void) {
         g_rc_play = play;
     }
 }
+/* ---- Color filter rows (VI-PATCH tab, payload only): one of the game's own timecycle modifiers as a live color look,
+   through the per-frame override slot. Steps aside while the game holds the slot (colorfilter.h). */
+#define CFCFG DIR_ "/colorfilter.txt"
+static struct cf_state g_cf; static struct cf_ui g_cfu; static int32_t g_cf_idx[CF_N];
+static int g_cf_ready, g_cf_n_last, g_cf_err, g_cf_tries, g_cf_miss; static int64_t g_cf_try, g_cf_note_at;
+static int cf_prd(void *c, uint64_t va, void *b, size_t n) { (void)c; return phys_rw(va, b, n, 0); }
+static int cf_pwr(void *c, uint64_t va, const void *b, size_t n) { (void)c; return phys_rw(va, (void *)b, n, 1); }
+static void cf_reset(void) {
+    g_cf = (struct cf_state){ CF_OFF, -1, 0.0f, -1 }; memset(&g_cfu, 0, sizeof g_cfu);
+    g_cf_ready = 0; g_cf_n_last = -1; g_cf_err = 0; g_cf_try = 0;
+    g_cf_tries = 0; g_cf_miss = 0; g_cf_note_at = 0;
+}
+static void cf_cfg_load(uint32_t *p, uint32_t *s) {
+    char b[512]; size_t n = 0; FILE *f = fopen(CFCFG, "r");
+    if (f) { n = fread(b, 1, sizeof b - 1, f); fclose(f); }
+    b[n] = 0;
+    if (cf_cfg_parse(b, p, s)) { *p = 0; *s = 0; }
+    if (*p >= (uint32_t)CF_N) *p = 0;
+    if (*s > 10) *s = 10;
+}
+static void cf_cfg_save(uint32_t p, uint32_t s) {
+    char b[256]; FILE *f = fopen(CFCFG, "w");
+    if (!f) { lg("Color filter: cannot write " CFCFG); return; }
+    cf_cfg_format(b, sizeof b, p, s); fputs(b, f); fclose(f);
+}
+static void cf_tick(void) {
+    if (!g_game) return;
+    struct cf_mem m = { cf_prd, cf_pwr, NULL, g_base };
+    int gi = cfg_index("Color filter");
+    int rows = row_here(CFROW_TITLE_0, joaat_l("vip_color_filter")) && row_here(CFROW_TITLE_1, joaat_l("vip_filter_strength"));
+    g_cf_miss = rows ? 0 : g_cf_miss + 1;
+    if (gi < 0 || !g_on[gi] || g_cf_miss >= 3) { cf_step(&m, &g_cf, -1, 0.0f); return; }
+    if (!rows) return;                       /* a missed read: keep the filter as it is */
+    int64_t t = now_ms();
+    if (t >= g_cf_try) {                     /* once a second: modifier table stable for 1 s, then the presets */
+        g_cf_try = t + 1000;
+        int n = cf_mods_count(&m);
+        if (!g_cf_ready) {
+            g_cf_tries++;
+            if (n <= 0 || n != g_cf_n_last) {
+                g_cf_n_last = n;
+                if (g_cf_tries == 60) { lg("Color filter: modifier table not ready after 60 s"); notify("Color filter not ready"); }
+                return;
+            }
+            int ok = cf_resolve(&m, CF_PRESETS, CF_N, g_cf_idx);
+            if (ok < CF_N - 1 && g_cf_tries < 30) return;       /* table may still be filling: try again */
+            lg("Color filter: %d modifiers, %d of %d presets found", n, ok, CF_N - 1);
+            for (int i = 1; i < CF_N; i++) if (g_cf_idx[i] < 0) lg("  preset '%s' (%08x) not found", CF_PRESETS[i].name, CF_PRESETS[i].hash);
+            uint32_t p, s; cf_cfg_load(&p, &s);  /* the game does not keep our rows: put the player's choice back */
+            phys_rw(g_base + CFROW_VAL_0, &p, 4, 1); phys_rw(g_base + CFROW_VAL_1, &s, 4, 1);
+            lg("Color filter: restored preset %u strength %u", p, s);
+            if (cf_adopt(&m, &g_cf, g_cf_idx, CF_N)) lg("Color filter: took back the filter left in the slot (modifier %d)", g_cf.idx);
+            g_cf_ready = 1;
+        } else if (n > 0 && n != g_cf_n_last) {             /* table rebuilt (e.g. a load): indices may have moved */
+            g_cf_n_last = n;
+            int ok = cf_resolve(&m, CF_PRESETS, CF_N, g_cf_idx);
+            lg("Color filter: modifier table changed (%d), %d of %d presets found", n, ok, CF_N - 1);
+        }
+    }
+    if (!g_cf_ready) return;
+    uint32_t p = 0, s = 0;
+    if (phys_rw(g_base + CFROW_VAL_0, &p, 4, 0) || phys_rw(g_base + CFROW_VAL_1, &s, 4, 0)) return;
+    uint32_t p0 = p, s0 = s;
+    int f = cf_ui_update(&g_cfu, &p, &s, t, CF_N);
+    if (p != p0) phys_rw(g_base + CFROW_VAL_0, &p, 4, 1);
+    if (s != s0) phys_rw(g_base + CFROW_VAL_1, &s, 4, 1);
+    if (f & (CF_UI_PRESET | CF_UI_STRENGTH)) {
+        g_cf_note_at = t + 500;              /* one notification once the row stops moving */
+        lg("Color filter row: preset %u (%s) strength %u", p, CF_PRESETS[p].name, s);
+    }
+    if (g_cf_note_at && t >= g_cf_note_at) {
+        g_cf_note_at = 0;
+        if (!p) notify("Color filter: Off");
+        else if (g_cf_idx[p] < 0) notify("Color filter: %s not available", CF_PRESETS[p].name);
+        else notify("Color filter: %s %u%%", CF_PRESETS[p].name, cf_strength(CF_PRESETS, CF_N, p, s) * 10);
+    }
+    if (f & CF_UI_SAVE) cf_cfg_save(p, s);
+    int ev = cf_step(&m, &g_cf, p ? g_cf_idx[p] : -1, (float)cf_strength(CF_PRESETS, CF_N, p, s) / 10.0f);
+    if (ev == CF_EV_YIELD) lg("Color filter: the game uses the slot (modifier %d), stepping aside", g_cf.game_idx);
+    else if (ev == CF_EV_RESUME) lg("Color filter: slot free again, filter back on");
+    else if (ev == CF_EV_ERR) { if (!g_cf_err) lg("Color filter: override slot not readable / writable"); g_cf_err = 1; }
+    else g_cf_err = 0;
+}
 static void rows_tick(void) {
     vip_rows_tick(code_is(0x151bf25u, "e9d6e4a407cccc"));   /* Weather fix 3.3 site in place */
     tog_tick();
@@ -1171,6 +1256,7 @@ static void game_loop(pid_t pid, uint64_t base, const struct pgroup *fovg) {
     int64_t cave_at = 0;
     g_pid = pid; g_base = base; g_game = 1; g_cave = 0; g_mem_t = g_mem_p = 0; g_own_last = 0xffffffffu; memset(g_tog_last, 0xff, sizeof g_tog_last); g_uw_last = -1; g_mb_on = -1; g_mb_saved = 0; g_hz_state = 0; g_hz_nre = 0; g_pad_state = 0; g_hz_arms = 0; g_rows_reset = 0; g_wx_last = 0; g_td_last = 0; g_sn_last = 0; g_fc_init = 0;
     g_rc_state = 0; g_rc_stable = 0; g_rc_obj = 0; g_rc_play = 0; g_rc_cap = 0;
+    cf_reset();
     for (;;) {
         int64_t t0 = now_ms();
         if (find_gta() != g_pid) break;
@@ -1181,12 +1267,16 @@ static void game_loop(pid_t pid, uint64_t base, const struct pgroup *fovg) {
             g_cave = c;
         }
         fov_tick();
-        int64_t fast_at = now_ms() + 250;
-        for (int64_t wait; (wait = t0 + 1000 - now_ms()) > 0;) {   /* pad combo every 50 ms, rc_fast every 250 ms */
+        int alive = 1;
+        int64_t fast_at = now_ms() + 250, cf_at = 0;
+        for (int64_t wait; (wait = t0 + 1000 - now_ms()) > 0;) {   /* pad every 50 ms, Color filter every 100 ms, rc_fast every 250 ms */
             usleep((useconds_t)(wait < 50 ? wait : 50) * 1000);
+            if (proc_cr3(g_pid) != g_cr3) { alive = 0; break; }   /* game gone: never walk its freed page tables */
             rc_pad();
+            if (now_ms() >= cf_at) { cf_at = now_ms() + 100; cf_tick(); }
             if (now_ms() >= fast_at) { fast_at = now_ms() + 250; rc_fast(); }
         }
+        if (!alive) break;
     }
     g_game = g_cave = 0; g_mem_t = g_mem_p = 0;
     if (g_rc_play) { player_cmd("pause"); g_rc_play = 0; lg("Radio: game closed while Custom played: player pause"); }
@@ -1204,6 +1294,16 @@ static pid_t wait_game(void) {
 }
 
 /* patch the game that just started (or was already running); returns its eboot base, 0 = not reachable */
+/* group state, except that Unlock hidden settings counts as done when the Color filter rows (which rewrite two of
+   its lines: label count and entries, row list slots) are in place on top of it */
+static int gstate(uint64_t base, const struct pgroup *g) {
+    int s = group_state(base, g);
+    if (s == S_MIXED && g->l == g_names) {
+        struct pgroup c = { "", 0, sizeof gCFR / sizeof gCFR[0], gCFR };
+        if (group_state(base, &c) == S_DONE) s = S_DONE;
+    }
+    return s;
+}
 static uint64_t patch_game(pid_t pid, int n) {
     uint64_t base = 0;
     for (int i = 0; i < 4000 && !(base = eboot_base(pid)); i++) usleep(5000);
@@ -1216,7 +1316,8 @@ static uint64_t patch_game(pid_t pid, int n) {
     /* wait until the code is loaded: every group either original or already patched (max 60 s) */
     for (int t = 0; t < 3000; t++) {
         int ready = 1;
-        for (int i = 0; i < n; i++) { if (!g_on[i]) continue; st[i] = group_state(base, &GROUPS[i]); if (st[i] == S_FAIL || st[i] == S_MIXED) ready = 0; }
+        /* gCFR sits on top of g_names: checked after it */
+        for (int i = 0; i < n; i++) { if (!g_on[i] || GROUPS[i].l == gCFR) continue; st[i] = gstate(base, &GROUPS[i]); if (st[i] == S_FAIL || st[i] == S_MIXED) ready = 0; }
         if (ready) break;
         usleep(20000);
     }
@@ -1228,8 +1329,12 @@ static uint64_t patch_game(pid_t pid, int n) {
             for (int j = 0; j < n; j++) if (g_on[j] && (GROUPS[j].l == gW21 || GROUPS[j].l == gW32)) uw = 1;
             if (uw) { lg("%s: off (an Ultrawide patch is on; they can't be used together)", g->name); continue; }
         }
+        if (g->l == gCFR) {                /* Color filter rows sit on top of the VI-PATCH tab (applied above) */
+            st[i] = group_state(base, g);
+            if (st[i] != S_ORIG && st[i] != S_DONE) { lg("%s: off (needs Unlock hidden settings)", g->name); continue; }
+        }
         if (g->l == g_names && base != 0x400000) { lg("%s: SKIPPED (eboot base is not 0x400000)", g->name); skipped++; continue; }
-        if (st[i] == S_ORIG) st[i] = group_state(base, g);   /* re-check: an earlier patch may share these bytes */
+        if (st[i] == S_ORIG) st[i] = gstate(base, g);   /* re-check: an earlier patch may share these bytes */
         if (st[i] == S_DONE) { lg("%s: already in place", g->name); already++; continue; }
         if (st[i] != S_ORIG) { lg("%s: SKIPPED (bytes are not 01.002.001 originals, state %d)", g->name, st[i]); skipped++; continue; }
         if (apply_group(base, g)) { skipped++; continue; }

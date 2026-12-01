@@ -70,6 +70,8 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 - **No lens flare**: removes lens flares from the sun and lights.
 
+- **Color filter** (payload only): a color look for the whole game, from the **VI-PATCH** tab. **Color filter** picks the look (1 = Vice Neon, 2 = Miami Pink, 3 = Mexico Filter, 4 = Golden Hour, 5 = Synthwave, 6 = Noir, 7 = Old Film, 8 = Night Vision, 0 = Off) and **Filter strength** sets it from 10 to 100 % (0 = each filter's own strength). Changes live and is kept for the next start; the game's own effects (and cutscenes that use them) take over while they run. Needs Unlock hidden settings.
+
 ---
 
 Use either the XML or the payload, not both.
@@ -117,6 +119,7 @@ You need a PS5 with **[PS Patch System](https://github.com/illusionyy/ps-patch-s
 > Ultrawide 21:9=0
 > Ultrawide 32:9=0
 > Freecam=0
+> Color filter=1
 > ```
 
 > [!IMPORTANT]
