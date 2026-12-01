@@ -70,7 +70,13 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 - **No lens flare**: removes lens flares from the sun and lights.
 
-- **Color filter** (payload only): a color look for the whole game, from the **VI-PATCH** tab. **Color filter** picks the look (1 = Vice Neon, 2 = Miami Pink, 3 = Mexico Filter, 4 = Golden Hour, 5 = Synthwave, 6 = Noir, 7 = Old Film, 8 = Night Vision, 0 = Off) and **Filter strength** sets it from 10 to 100 % (0 = each filter's own strength). Changes live and is kept for the next start; the game's own effects (and cutscenes that use them) take over while they run. Needs Unlock hidden settings.
+- **Color filter** (payload only): a color look for the whole game, from the **VI-PATCH** tab. **Color filter** picks the look (1 = Vice Neon, 2 = Miami Pink, 3 = Mexico Filter, 4 = Golden Hour, 5 = Synthwave, 6 = Noir, 7 = Old Film, 8 = Night Vision, 0 = Off) and **Filter strength** sets it from 10 to 100 % (0 = each filter's own strength). Changes live and is kept for the next start; the game's own effects (and cutscenes that use them) take over while they run. Needs Unlock hidden settings. Made by [SoftCastleCode](https://github.com/SoftCastleCode).
+
+  <table>
+  <tr><td align="center"><a href="images/color-filter/off.jpg"><img src="images/color-filter/off.jpg" width="260" alt="0 Off (the game)"></a><br>0 Off (the game)</td><td align="center"><a href="images/color-filter/vice-neon.jpg"><img src="images/color-filter/vice-neon.jpg" width="260" alt="1 Vice Neon"></a><br>1 Vice Neon</td><td align="center"><a href="images/color-filter/miami-pink.jpg"><img src="images/color-filter/miami-pink.jpg" width="260" alt="2 Miami Pink"></a><br>2 Miami Pink</td></tr>
+  <tr><td align="center"><a href="images/color-filter/mexico-filter.jpg"><img src="images/color-filter/mexico-filter.jpg" width="260" alt="3 Mexico Filter"></a><br>3 Mexico Filter</td><td align="center"><a href="images/color-filter/golden-hour.jpg"><img src="images/color-filter/golden-hour.jpg" width="260" alt="4 Golden Hour"></a><br>4 Golden Hour</td><td align="center"><a href="images/color-filter/synthwave.jpg"><img src="images/color-filter/synthwave.jpg" width="260" alt="5 Synthwave"></a><br>5 Synthwave</td></tr>
+  <tr><td align="center"><a href="images/color-filter/noir.jpg"><img src="images/color-filter/noir.jpg" width="260" alt="6 Noir"></a><br>6 Noir</td><td align="center"><a href="images/color-filter/old-film.jpg"><img src="images/color-filter/old-film.jpg" width="260" alt="7 Old Film"></a><br>7 Old Film</td><td align="center"><a href="images/color-filter/night-vision.jpg"><img src="images/color-filter/night-vision.jpg" width="260" alt="8 Night Vision"></a><br>8 Night Vision</td></tr>
+  </table>
 
 ---
 
@@ -136,6 +142,6 @@ You need a PS5 with **[PS Patch System](https://github.com/illusionyy/ps-patch-s
 - **[HSgod](https://github.com/HSgod/ps5-fpsunlocker-gta6)**: research on the 30 FPS cap and the render resolution, and the 120 Hz route
 - **[OverkillLabs3](https://github.com/OverkillLabs3)**: the research and patch behind No Dark Edges
 - **[Kemerd / VIctory](https://github.com/Kemerd/VIctory-NVIDIA-RT)**: the projection method used by the FOV patch
-- **[SoftCastleCode](https://github.com/SoftCastleCode)**: the Freecam and no clothing fix
+- **[SoftCastleCode](https://github.com/SoftCastleCode)**: the Freecam, the no clothing fix and the Color filter
 - **[Swordpdf](https://github.com/Swordpdf/ps5-mvfg)**: the 120 Hz timing used by the payload
 - **[mackron / dr_libs](https://github.com/mackron/dr_libs)** and **Sean Barrett / stb_vorbis**: the MP3, FLAC, WAV and OGG decoders of Custom radio (public domain)
