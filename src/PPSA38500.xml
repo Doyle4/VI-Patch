@@ -46,6 +46,13 @@
       <Line Type="bytes" Address="0x03cec232" Value="c5f857c090" />
     </PatchList>
   </Metadata>
+    <Metadata Title="Grand Theft Auto VI" Name="No Bloom" Note="Removes the bloom glow (bright lights, sun, sky). Works together with No lens flare (both on = no flares and no bloom). Uses Rockstar's own photo-mode BloomMin preset." Author="ZiZc3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+      <PatchList>
+        <Line Type="bytes" Address="0x0936bf00" Value="533d2c5e924b7405e8c33aa1fa0fb7157cb28204488b356db282044885f6743831c94839d173314889cb48c1e304813c1e0f58a145740548ffc1ebe6488b7c1e084885ff7412c5fa10051a0cf600beffffffffe8783aa1fa5bc3" />
+        <Line Type="bytes" Address="0x00e727e9" Value="c5fa100577a34509e9f607000090909090909090909090" />
+        <Line Type="bytes" Address="0x00e732ba" Value="e8418c4f08" />
+      </PatchList>
+    </Metadata>
   <Metadata Title="Grand Theft Auto VI" Name="No Vignette" Note="Removes the dark corners when driving fast or aiming." Author="ZiZc3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x00e724cd" Value="e93101000090" />
