@@ -126,7 +126,7 @@ You need a PS5 with **[PS Patch System](https://github.com/illusionyy/ps-patch-s
 > Ultrawide 21:9=0
 > Ultrawide 32:9=0
 > Freecam=0
-> Color filter=1
+> Gyro aim=0
 > ```
 
 > [!IMPORTANT]
@@ -143,6 +143,7 @@ You need a PS5 with **[PS Patch System](https://github.com/illusionyy/ps-patch-s
 - **[HSgod](https://github.com/HSgod/ps5-fpsunlocker-gta6)**: research on the 30 FPS cap and the render resolution, and the 120 Hz route
 - **[OverkillLabs3](https://github.com/OverkillLabs3)**: the research and patch behind No Dark Edges
 - **[Kemerd / VIctory](https://github.com/Kemerd/VIctory-NVIDIA-RT)**: the projection method used by the FOV patch
-- **[SoftCastleCode](https://github.com/SoftCastleCode)**: the Freecam, the no clothing fix and the Color filter
+- **[SoftCastleCode](https://github.com/SoftCastleCode)**: the Freecam, the no clothing fix and the Color filter, Mandy / Vicky on loaded saves
 - **[Swordpdf](https://github.com/Swordpdf/ps5-mvfg)**: the 120 Hz timing used by the payload
 - **[mackron / dr_libs](https://github.com/mackron/dr_libs)** and **Sean Barrett / stb_vorbis**: the MP3, FLAC, WAV and OGG decoders of Custom radio (public domain)
+- **[Gyro4All](https://github.com/gfgerard/Gyro4All)** by gfgerard: the camera method behind Gyro aim (MIT)
