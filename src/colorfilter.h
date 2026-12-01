@@ -21,7 +21,7 @@
    obj+0x10, flags +0x48 0, +0x20 0, no second array +0x28). Its params pointer is aimed at CF_HOST_BUF (free bss, zero
    in the dump and no code reference) and its group (+0x50, blend order) set to 5000 like Miami Pink: group 0 is
    overwritten by the game's base grade. The host then goes through the override slot like any game modifier.
-   Params are 12 bytes {u32 var, f32 A, f32 B}. Vars (console probe, research/COLORFILTER.md): 679-681 full-screen tint
+   Params are 12 bytes {u32 var, f32 A, f32 B}. Vars (mapped on console): 679-681 full-screen tint
    color, 654 saturation, 984 = 1/1 photo mode grading on, then 1003 saturation and 1007 contrast. */
 #define CF_HOST_BUF   0xE7C7C00u   /* up to 0xE7C7D00 (OWNTOG row values) */
 #define CF_HOST_MAX   21u          /* 21 * 12 = 252 bytes */
@@ -110,7 +110,7 @@ static int cf_resolve(const struct cf_mem *m, const struct cf_preset *p, int n, 
 /* ---- override slot. The game also uses it for its own effects: while it holds another index we step aside. */
 enum { CF_OFF, CF_APPLYING, CF_YIELDED };
 enum { CF_EV_NONE, CF_EV_WROTE, CF_EV_YIELD, CF_EV_RESUME, CF_EV_CLEARED, CF_EV_ERR };
-struct cf_state { int mode; int32_t idx; float strength; int32_t game_idx; };   /* start: { CF_OFF, -1, 0.0f, -1 } */
+struct cf_state { int mode; int32_t idx; int32_t game_idx; };   /* start: { CF_OFF, -1, -1 } */
 
 static int cf_slot_rd(const struct cf_mem *m, uint8_t *on, int32_t *idx, float *s) {
     return m->rd(m->ctx, m->base + CF_OV_ON, on, 1) || m->rd(m->ctx, m->base + CF_OV_IDX, idx, 4) ||
@@ -148,13 +148,13 @@ static int cf_step(const struct cf_mem *m, struct cf_state *st, int32_t want_idx
     if (st->mode == CF_YIELDED) {
         if (busy) return CF_EV_NONE;
         if (cf_slot_wr(m, 1, want_idx, want_s)) return CF_EV_ERR;   /* still YIELDED: retried */
-        st->mode = CF_APPLYING; st->idx = want_idx; st->strength = want_s;
+        st->mode = CF_APPLYING; st->idx = want_idx;
         return CF_EV_RESUME;
     }
     if (busy && !ours) { st->mode = CF_YIELDED; st->game_idx = idx; return CF_EV_YIELD; }
     if (ours && idx == want_idx && s == want_s) return CF_EV_NONE;   /* same values we wrote: exact compare is fine */
     if (cf_slot_wr(m, 1, want_idx, want_s)) return CF_EV_ERR;
-    st->mode = CF_APPLYING; st->idx = want_idx; st->strength = want_s;
+    st->mode = CF_APPLYING; st->idx = want_idx;
     return CF_EV_WROTE;
 }
 
@@ -164,7 +164,7 @@ static int cf_adopt(const struct cf_mem *m, struct cf_state *st, const int32_t *
     uint8_t on = 0; int32_t cur = -1; float s = 0.0f;
     if (cf_slot_rd(m, &on, &cur, &s) || on != 1 || cur < 0) return 0;
     for (int i = 1; i < n; i++)
-        if (idx[i] == cur) { st->mode = CF_APPLYING; st->idx = cur; st->strength = s; st->game_idx = -1; return 1; }
+        if (idx[i] == cur) { st->mode = CF_APPLYING; st->idx = cur; st->game_idx = -1; return 1; }
     return 0;
 }
 

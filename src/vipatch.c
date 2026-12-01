@@ -1153,7 +1153,7 @@ static int32_t g_cf_host; static uint64_t g_cf_hobj; static int g_cf_loaded;   /
 static int cf_prd(void *c, uint64_t va, void *b, size_t n) { (void)c; return phys_rw(va, b, n, 0); }
 static int cf_pwr(void *c, uint64_t va, const void *b, size_t n) { (void)c; return phys_rw(va, (void *)b, n, 1); }
 static void cf_reset(void) {
-    g_cf = (struct cf_state){ CF_OFF, -1, 0.0f, -1 }; memset(&g_cfu, 0, sizeof g_cfu);
+    g_cf = (struct cf_state){ CF_OFF, -1, -1 }; memset(&g_cfu, 0, sizeof g_cfu);
     g_cf_ready = 0; g_cf_n_last = -1; g_cf_err = 0; g_cf_try = 0;
     g_cf_tries = 0; g_cf_miss = 0; g_cf_note_at = 0;
     g_cf_host = -1; g_cf_hobj = 0; g_cf_loaded = -1;
@@ -1199,7 +1199,10 @@ static void cf_tick(void) {
             int ok = cf_resolve_all(&m);
             if (ok < CF_N - 1 && g_cf_tries < 30) return;       /* table may still be filling: try again */
             lg("Color filter: %d modifiers, %d of %d presets found, host modifier %d", n, ok, CF_N - 1, g_cf_host);
-            for (int i = 1; i < CF_N; i++) if (g_cf_idx[i] < 0) lg("  preset '%s' (%08x) not found", CF_PRESETS[i].name, CF_PRESETS[i].hash);
+            for (int i = 1; i < CF_N; i++) if (g_cf_idx[i] < 0) {
+                if (CF_PRESETS[i].kind == CF_VARS) lg("  preset '%s' not available: no empty modifier to put it on", CF_PRESETS[i].name);
+                else lg("  preset '%s' (%08x) not found", CF_PRESETS[i].name, CF_PRESETS[i].hash);
+            }
             uint32_t p, s; cf_cfg_load(&p, &s);  /* the game does not keep our rows: put the player's choice back */
             phys_rw(g_base + CFROW_VAL_0, &p, 4, 1); phys_rw(g_base + CFROW_VAL_1, &s, 4, 1);
             lg("Color filter: restored preset %u strength %u", p, s);

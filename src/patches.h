@@ -312,7 +312,7 @@ static const struct pline gCFR[] = {
   {0xe7c7308, 16, "00000000000000000000000000000000", "a878bc0e000000001079bc0e00000000"},
 };
 /* Color filter presets: row value = index, 0 = Off. hash = joaat of the game's timecycle modifier name */
-/* own presets (CF_VARS, colorfilter.h): drafts filmed on console 2026-12-01 (research/tc_run/p2c) */
+/* own presets (CF_VARS, colorfilter.h): {var, value, value B} lists put on the host modifier */
 #define CF_NV(a) (uint8_t)(sizeof a / sizeof a[0])
 static const struct cf_prm CF_V_MEXICO[] = { {679, 1.0f, 0}, {680, 0.6f, 0}, {681, 0.2f, 0}, {654, 0.8f, 0} };
 static const struct cf_prm CF_V_BLEACH[] = { {984, 1.0f, 1.0f}, {1003, 0.4f, 0}, {1007, 1.4f, 0} };
