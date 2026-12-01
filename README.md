@@ -58,6 +58,8 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 - **Freecam**: press **R3** + **D-pad Left** to fly the camera freely, and again to go back. **Left stick** moves, **right stick** looks, **R1** / **L1** go up / down, hold **R2** to go faster or **L2** to go slower, **D-pad Up** / **Down** double or halve the speed (with the payload it is kept in `/data/vi-patch/freecam.txt`). The game keeps running and the character stays where it is. Made by [SoftCastleCode](https://github.com/SoftCastleCode).
 
+- **Gyro aim**: aim by moving your controller. Hold **L2** in third person, first person and when aiming down sights (**R3** while aiming in first person). In the payload it is the **Gyro Aim** row in the **VI-PATCH** tab (off by default).
+
 - **No Vignette**: no dark corners when you drive fast or aim.
 
 - **No Dark Edges**: removes the darkening at the top, bottom and sides of the screen.
@@ -102,31 +104,34 @@ You need a PS5 with **[PS Patch System](https://github.com/illusionyy/ps-patch-s
 >
 > ```ini
 > 60 FPS=1
+> 40 FPS=0
+> 120 Hz=1
 > 1080p=0
+> 720p=0
 > First person=0
 > No Vignette=0
+> No Dark Edges=0
 > No depth of field=0
 > No lens flare=0
 > No Motion Blur=0
+> No Bloom=0
+> Freecam=0
+> Gyro aim=0
+> Custom radio=1
 > Skip intro logos=0
 > Weather fix=1
+> Weather fix Classic=0
 > No clothing=0
 > Mandy replaces Lucia=0
 > Vicky replaces Lucia=0
 > Close game fix=0
-> 40 FPS=0 (Needs 120 Hz forced on in PS Patch System settings, for the payload same as XML.)
 > Uncensored=0
-> FOV=1
-> Weather fix Classic=0
-> No Dark Edges=0
-> Unlock hidden settings=1
 > PS5 preset on PS5 Pro with PSSR=0
 > PS5 preset on PS5 Pro with TAA=0
-> 720p=0
+> Unlock hidden settings=1
 > Ultrawide 21:9=0
 > Ultrawide 32:9=0
-> Freecam=0
-> Gyro aim=0
+> FOV=1
 > ```
 
 > [!IMPORTANT]
