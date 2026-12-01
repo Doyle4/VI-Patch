@@ -1149,12 +1149,20 @@ static void rc_fast(void) {
 #define CFCFG DIR_ "/colorfilter.txt"
 static struct cf_state g_cf; static struct cf_ui g_cfu; static int32_t g_cf_idx[CF_N];
 static int g_cf_ready, g_cf_n_last, g_cf_err, g_cf_tries, g_cf_miss; static int64_t g_cf_try, g_cf_note_at;
+static int32_t g_cf_host; static uint64_t g_cf_hobj; static int g_cf_loaded;   /* own presets: host modifier, preset on it */
 static int cf_prd(void *c, uint64_t va, void *b, size_t n) { (void)c; return phys_rw(va, b, n, 0); }
 static int cf_pwr(void *c, uint64_t va, const void *b, size_t n) { (void)c; return phys_rw(va, (void *)b, n, 1); }
 static void cf_reset(void) {
     g_cf = (struct cf_state){ CF_OFF, -1, 0.0f, -1 }; memset(&g_cfu, 0, sizeof g_cfu);
     g_cf_ready = 0; g_cf_n_last = -1; g_cf_err = 0; g_cf_try = 0;
     g_cf_tries = 0; g_cf_miss = 0; g_cf_note_at = 0;
+    g_cf_host = -1; g_cf_hobj = 0; g_cf_loaded = -1;
+}
+/* game and own presets: own ones need the host modifier (colorfilter.h) */
+static int cf_resolve_all(const struct cf_mem *m) {
+    if (cf_host_find(m, &g_cf_host, &g_cf_hobj)) g_cf_host = -1;
+    g_cf_loaded = -1;
+    return cf_resolve(m, CF_PRESETS, CF_N, g_cf_idx, g_cf_host);
 }
 static void cf_cfg_load(uint32_t *p, uint32_t *s) {
     char b[512]; size_t n = 0; FILE *f = fopen(CFCFG, "r");
@@ -1188,9 +1196,9 @@ static void cf_tick(void) {
                 if (g_cf_tries == 60) { lg("Color filter: modifier table not ready after 60 s"); notify("Color filter not ready"); }
                 return;
             }
-            int ok = cf_resolve(&m, CF_PRESETS, CF_N, g_cf_idx);
+            int ok = cf_resolve_all(&m);
             if (ok < CF_N - 1 && g_cf_tries < 30) return;       /* table may still be filling: try again */
-            lg("Color filter: %d modifiers, %d of %d presets found", n, ok, CF_N - 1);
+            lg("Color filter: %d modifiers, %d of %d presets found, host modifier %d", n, ok, CF_N - 1, g_cf_host);
             for (int i = 1; i < CF_N; i++) if (g_cf_idx[i] < 0) lg("  preset '%s' (%08x) not found", CF_PRESETS[i].name, CF_PRESETS[i].hash);
             uint32_t p, s; cf_cfg_load(&p, &s);  /* the game does not keep our rows: put the player's choice back */
             phys_rw(g_base + CFROW_VAL_0, &p, 4, 1); phys_rw(g_base + CFROW_VAL_1, &s, 4, 1);
@@ -1199,7 +1207,7 @@ static void cf_tick(void) {
             g_cf_ready = 1;
         } else if (n > 0 && n != g_cf_n_last) {             /* table rebuilt (e.g. a load): indices may have moved */
             g_cf_n_last = n;
-            int ok = cf_resolve(&m, CF_PRESETS, CF_N, g_cf_idx);
+            int ok = cf_resolve_all(&m);
             lg("Color filter: modifier table changed (%d), %d of %d presets found", n, ok, CF_N - 1);
         }
     }
@@ -1221,6 +1229,10 @@ static void cf_tick(void) {
         else notify("Color filter: %s %u%%", CF_PRESETS[p].name, cf_strength(CF_PRESETS, CF_N, p, s) * 10);
     }
     if (f & CF_UI_SAVE) cf_cfg_save(p, s);
+    if (p && CF_PRESETS[p].kind == CF_VARS && g_cf_idx[p] >= 0 && g_cf_loaded != (int)p) {
+        if (cf_host_set(&m, g_cf_hobj, CF_PRESETS[p].vars, CF_PRESETS[p].nvars)) { lg("Color filter: host not writable"); return; }
+        g_cf_loaded = (int)p;
+    }
     int ev = cf_step(&m, &g_cf, p ? g_cf_idx[p] : -1, (float)cf_strength(CF_PRESETS, CF_N, p, s) / 10.0f);
     if (ev == CF_EV_YIELD) lg("Color filter: the game uses the slot (modifier %d), stepping aside", g_cf.game_idx);
     else if (ev == CF_EV_RESUME) lg("Color filter: slot free again, filter back on");

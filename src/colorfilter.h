@@ -1,4 +1,5 @@
-/* Color filter: the game's own timecycle modifiers as a live color look (VI-PATCH rows Color filter / Filter strength).
+/* Color filter: a live color look (VI-PATCH rows Color filter / Filter strength), either one of the game's own timecycle
+ * modifiers (CF_GAME) or our own {var, value} list (CF_VARS) put on an empty game modifier, the host.
  * Pure logic, no PS5 headers: game memory goes through struct cf_mem, so tests/test_colorfilter.c runs it natively.
  * How the game applies a look: see the address comments below. */
 #ifndef COLORFILTER_H
@@ -16,8 +17,19 @@
 #define CF_OV_STR   0xD79C5A8u   /* f32 strength */
 #define CF_OV_ON    0xD79C5ACu   /* u8 */
 
-enum { CF_GAME = 0, CF_VARS = 1 };   /* CF_VARS = own {var, value} list: phase 2, not applied yet */
-struct cf_preset { const char *name; uint8_t kind; uint32_t hash; uint8_t def_strength; };
+/* Own presets (CF_VARS): the host is the first modifier with no params of its own (count 0, params at its inline slot
+   obj+0x10, flags +0x48 0, +0x20 0, no second array +0x28). Its params pointer is aimed at CF_HOST_BUF (free bss, zero
+   in the dump and no code reference) and its group (+0x50, blend order) set to 5000 like Miami Pink: group 0 is
+   overwritten by the game's base grade. The host then goes through the override slot like any game modifier.
+   Params are 12 bytes {u32 var, f32 A, f32 B}. Vars (console probe, research/COLORFILTER.md): 679-681 full-screen tint
+   color, 654 saturation, 984 = 1/1 photo mode grading on, then 1003 saturation and 1007 contrast. */
+#define CF_HOST_BUF   0xE7C7C00u   /* up to 0xE7C7D00 (OWNTOG row values) */
+#define CF_HOST_MAX   21u          /* 21 * 12 = 252 bytes */
+#define CF_HOST_GROUP 5000
+
+enum { CF_GAME = 0, CF_VARS = 1 };
+struct cf_prm { uint32_t var; float a, b; };
+struct cf_preset { const char *name; uint8_t kind; uint32_t hash; uint8_t def_strength; const struct cf_prm *vars; uint8_t nvars; };
 
 /* rd / wr return 0 when the whole range was read / written */
 struct cf_mem {
@@ -52,13 +64,45 @@ static int cf_find(const struct cf_mem *m, uint32_t hash, int32_t *idx) {
     return -1;
 }
 
-/* idx[i] for every preset: -1 for Off (0), CF_VARS and presets the game does not have. Returns how many were found. */
-static int cf_resolve(const struct cf_mem *m, const struct cf_preset *p, int n, int32_t *idx) {
+/* the host modifier: index and object address. An earlier payload run may have left it pointing at CF_HOST_BUF. */
+static int cf_host_find(const struct cf_mem *m, int32_t *idx, uint64_t *obj) {
+    uint64_t mp = 0; uint16_t mn = 0;
+    if (m->rd(m->ctx, m->base + CF_MODS_PTR, &mp, 8) || m->rd(m->ctx, m->base + CF_MODS_N, &mn, 2) || !mp) return -1;
+    for (uint32_t i = 0; i < mn; i += 256) {
+        uint64_t buf[256]; uint32_t k = mn - i < 256 ? mn - i : 256;
+        if (m->rd(m->ctx, mp + (uint64_t)i * 8, buf, k * 8)) return -1;
+        for (uint32_t j = 0; j < k; j++) {
+            uint8_t o[0x50]; uint32_t cnt, f20, flags; uint64_t p, p2;
+            if (!buf[j] || m->rd(m->ctx, buf[j], o, sizeof o)) continue;
+            memcpy(&cnt, o + 4, 4); memcpy(&p, o + 8, 8); memcpy(&f20, o + 0x20, 4); memcpy(&p2, o + 0x28, 8);
+            memcpy(&flags, o + 0x48, 4);
+            int ours = p == m->base + CF_HOST_BUF;
+            if (f20 || p2 || flags || !(ours || (cnt == 0 && p == buf[j] + 0x10))) continue;
+            *idx = (int32_t)(i + j); *obj = buf[j];
+            return 0;
+        }
+    }
+    return -1;
+}
+
+/* puts params on the host: count 0 while the array changes, the count last */
+static int cf_host_set(const struct cf_mem *m, uint64_t obj, const struct cf_prm *v, uint32_t n) {
+    uint32_t zero = 0, cap = CF_HOST_MAX; uint64_t ptr = m->base + CF_HOST_BUF; int32_t g = CF_HOST_GROUP;
+    if (n > CF_HOST_MAX) n = CF_HOST_MAX;
+    return m->wr(m->ctx, obj + 4, &zero, 4) || (n && m->wr(m->ctx, ptr, v, n * sizeof *v)) ||
+           m->wr(m->ctx, obj + 8, &ptr, 8) || m->wr(m->ctx, obj, &cap, 4) || m->wr(m->ctx, obj + 0x50, &g, 4) ||
+           m->wr(m->ctx, obj + 4, &n, 4);
+}
+
+/* idx[i] for every preset: -1 for Off (0) and presets the game does not have; CF_VARS presets get host_idx (-1 = no
+   host). Returns how many were found. */
+static int cf_resolve(const struct cf_mem *m, const struct cf_preset *p, int n, int32_t *idx, int32_t host_idx) {
     int ok = 0;
     for (int i = 0; i < n; i++) {
         idx[i] = -1;
-        if (i == 0 || p[i].kind != CF_GAME) continue;
-        if (!cf_find(m, p[i].hash, &idx[i])) ok++;
+        if (i == 0) continue;
+        if (p[i].kind == CF_VARS) { idx[i] = host_idx; ok += host_idx >= 0; }
+        else if (!cf_find(m, p[i].hash, &idx[i])) ok++;
     }
     return ok;
 }
