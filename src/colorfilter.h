@@ -137,18 +137,21 @@ static int cf_step(const struct cf_mem *m, struct cf_state *st, int32_t want_idx
        The payload thread is not synchronized with the game: a game write between our read and write is
        overwritten once and sorted out on the next step. */
     int ours = st->mode == CF_APPLYING && on == 1 && (idx == st->idx || idx == want_idx);
+    /* the game in use: on with a real index. On with index -1 applies nothing: the game leaves the slot like that
+       after a restart (console, 2026-12-01), so it counts as free. */
+    int busy = on == 1 && idx >= 0;
     if (want_idx < 0) {                                   /* off: clear only what we wrote */
         if (!ours) { st->mode = CF_OFF; return CF_EV_NONE; }
         if (cf_slot_clear(m)) return CF_EV_ERR;           /* still APPLYING: retried next step */
         st->mode = CF_OFF; return CF_EV_CLEARED;
     }
     if (st->mode == CF_YIELDED) {
-        if (on == 1) return CF_EV_NONE;
+        if (busy) return CF_EV_NONE;
         if (cf_slot_wr(m, 1, want_idx, want_s)) return CF_EV_ERR;   /* still YIELDED: retried */
         st->mode = CF_APPLYING; st->idx = want_idx; st->strength = want_s;
         return CF_EV_RESUME;
     }
-    if (on == 1 && !ours) { st->mode = CF_YIELDED; st->game_idx = idx; return CF_EV_YIELD; }
+    if (busy && !ours) { st->mode = CF_YIELDED; st->game_idx = idx; return CF_EV_YIELD; }
     if (ours && idx == want_idx && s == want_s) return CF_EV_NONE;   /* same values we wrote: exact compare is fine */
     if (cf_slot_wr(m, 1, want_idx, want_s)) return CF_EV_ERR;
     st->mode = CF_APPLYING; st->idx = want_idx; st->strength = want_s;
