@@ -306,10 +306,10 @@ static int64_t now_ms(void) {
    A payload sent again while the game runs finds the block and keeps it. */
 #define OWN_RVA   0xE800000u
 #define OWN_SZ    0x40000u
-#define OL_CAVE   0x8F6AD20u                  /* asm/ownload.asm */
+#define OL_CAVE   0x8F69380u                  /* asm/ownload.asm (outside LPZ Framegen's 0x8F6A600..0x8F6BD31) */
 #define OL_SITE   0x8412402u                  /* CPad::Update after scePadReadState (the Gyro aim site) */
 #define OL_S      0xE7C5500u                  /* {u64 mmap, u32 req, u32 prot, u64 result} */
-static const char OL_HEX[] = "488d6424805051b801000000b903000000f00fb10dcfa785055958755e50515256574150415141524153554889e54883e4f0488d3da7528905be000004008b15a8a78505b91250000049c7c0ffffffff4531c9ff1587a7850548890590a78505c7057ea78505020000004889ec5d415b415a415941585f5e5a5958488da4248000000083bbb005000000e95a764aff";
+static const char OL_HEX[] = "5051b801000000b903000000f00fb10d74c185055958755b50515256574150415141524153554889e54883e4f0488d3d4c6c8905be000004008b154dc18505b9125000004983c8ff4531c9ff152fc1850548890538c18505c70526c18505020000004889ec5d415b415a415941585f5e5a595883bbb005000000e90a904aff";
 static const uint8_t OL_ORIG[7] = { 0x83, 0xbb, 0xb0, 0x05, 0x00, 0x00, 0x00 };   /* cmp dword [rbx+0x5b0], 0 */
 static int g_own;                             /* 1 = the block is in this game process */
 static int g_own_pending;                     /* 1 = not made yet: own_tick waits for the game to finish starting */

@@ -3,9 +3,11 @@
 ; site back. The game's own pad thread calls libkernel mmap(OWN, SZ, prot, MAP_ANON|MAP_PRIVATE|MAP_FIXED|MAP_EXCL,
 ; -1, 0): no game thread is stopped or hijacked (ptrace did that and the next save load never finished, console
 ; 2026-12-02). Every caller-saved register is kept; the original instruction runs last, so the flags are its own.
+; No red-zone skip: CPad::Update has just called scePadReadState (not a leaf), and the Gyro aim stub on the same site
+; pushes right away too. Must stay <= 128 B (0x8F69400 = Unlock hidden settings).
 ; nasm -f bin -o ownload.bin ownload.asm
 BITS 64
-%define CAVE   0x8F6AD20
+%define CAVE   0x8F69380            ; 128 B gap after First person, outside LPZ Framegen's 0x8F6A600..0x8F6BD31
 %define BACK   0x8412409
 %define OWN    0xE800000            ; vipatch.c OWN_RVA
 %define SZ     0x40000              ; vipatch.c OWN_SZ
@@ -17,7 +19,6 @@ BITS 64
 org CAVE
 %define RVA(x) ($$ + (x) - CAVE)      ; rip-relative to an RVA (as freecam.asm)
 
-        lea     rsp, [rsp-128]                  ; keep clear of the caller's red zone
         push    rax
         push    rcx
         mov     eax, 1
@@ -42,7 +43,7 @@ org CAVE
         mov     esi, SZ
         mov     edx, [rel RVA(S_PROT)]
         mov     ecx, MFLAGS
-        mov     r8, -1
+        or      r8, -1
         xor     r9d, r9d
         call    [rel RVA(S_FN)]
         mov     [rel RVA(S_RES)], rax
@@ -58,6 +59,5 @@ org CAVE
         pop     rdx
         pop     rcx
         pop     rax
-.skip:  lea     rsp, [rsp+128]
-        cmp     dword [rbx+0x5b0], 0            ; the original instruction
+.skip:  cmp     dword [rbx+0x5b0], 0            ; the original instruction
         jmp     RVA(BACK)

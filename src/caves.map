@@ -15,6 +15,7 @@
 #
 # zone | start     | end (excl.) | owner                  | excl     | note
 text   | 0x8F692E0 | 0x8F69380   | First person           |          | camera switch cave
+text   | 0x8F69380 | 0x8F69400   | Own block loader       |          | asm/ownload.asm, one-shot, 127 B (kept out of LPZ Framegen's 0x8F6A600..0x8F6BD31)
 text   | 0x8F69400 | 0x8F69580   | Unlock hidden settings |          | names / VI-PATCH requests cave (0x8F69400) + owntab lookup (0x8F6954C)
 text   | 0x8F69580 | 0x8F696FA   | No clothing            |          |
 text   | 0x8F69700 | 0x8F697E9   | Mandy replaces Lucia   | charswap |
@@ -31,7 +32,6 @@ text   | 0x8F6A400 | 0x8F6A5FA   | Weather fix            |          |
 text   | 0x8F6A600 | 0x8F6AB5F   | Gyro aim XML           |          | gyro/xml build, not in PPSA38500.xml yet (payload gyro is in "own")
 text   | 0x8F6AC00 | 0x8F6AD1E   | Mandy replaces Lucia   | charswap | asm/swapstream.asm
 text   | 0x8F6AC00 | 0x8F6AD1E   | Vicky replaces Lucia   | charswap | asm/swapstream.asm
-text   | 0x8F6AD20 | 0x8F6ADB0   | Own block loader       |          | asm/ownload.asm, one-shot (payload own memory block), 143 B
 text   | 0x8F6AE00 | 0x8F6AE6D   | No clothing            |          |
 text   | 0x8F6AE70 | 0x8F6AFE0   | Custom radio           |          | radioinject/icon.ld icon hook, 312 B used. Stays here: in the own block the game closed on wheel scroll (it starts a game thread)
 text   | 0x8F6B000 | 0x8F6B3B1   | Freecam                |          | asm/freecam.asm
