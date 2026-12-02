@@ -1,0 +1,12 @@
+name: caves
+on:
+  pull_request:
+    paths: ["src/**"]
+  push:
+    paths: ["src/**"]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -B src/check_caves.py --report
