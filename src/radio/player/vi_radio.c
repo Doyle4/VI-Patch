@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <math.h>
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -106,6 +107,7 @@ static void drain_service_log(void) {
 
 // ---------------- settings + playlist ----------------
 static int g_shuffle = 1, g_volume = 70, g_mode_car = 1;
+static double g_target = -12;                 /* loudness=: LUFS every song is levelled to (0 = off) */
 static int g_user_pause;                      /* defined below (= 1: starts Off); declared here for autostart= */
 static void load_settings(void) {
     FILE *f = fopen(DIR_ "/radio.txt", "r");
@@ -122,6 +124,7 @@ static void load_settings(void) {
         else if (!strncmp(l, "volume=", 7)) g_volume = atoi(l + 7);
         else if (!strncmp(l, "mode=", 5)) g_mode_car = strncmp(l + 5, "always", 6) != 0;
         else if (!strncmp(l, "autostart=", 10)) g_user_pause = atoi(l + 10) == 0;
+        else if (!strncmp(l, "loudness=", 9)) g_target = atof(l + 9);
     }
     fclose(f);
 }
@@ -133,6 +136,9 @@ static void scan(const char *dir) {
     struct dirent *e;
     while ((e = readdir(d)) && g_nt < MAXT) {
         if (e->d_name[0] == '.' || !vr_is_audio(e->d_name)) continue;
+        int dup = 0;                           /* the same song on the PS5 and on USB: keep one (data folder is scanned first) */
+        for (int k = 0; k < g_nt && !dup; k++) { const char *b = strrchr(g_tracks[k], '/'); dup = b && !strcmp(b + 1, e->d_name); }
+        if (dup) { L("skip duplicate %s/%s", dir, e->d_name); continue; }
         char p[512];
         snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
         g_tracks[g_nt++] = strdup(p);
@@ -149,7 +155,7 @@ static const char *title_of(const char *p, char *out, size_t n) {
 }
 
 // ---------------- commands ----------------
-enum { C_NONE, C_NEXT, C_PREV, C_STOP };
+enum { C_NONE, C_NEXT, C_PREV, C_STOP, C_JUMP };
 static int g_paused;                           // what the service was told (user pause OR auto pause)
 static int g_user_pause = 1, g_auto_pause;   /* starts Off: plays only after Radio -> On (VI-PATCH tab / resume), unless autostart=1 */
 static void apply_pause(void) {
@@ -284,6 +290,7 @@ static void ri_gain(void) {
     gwr(g_gbase + RI_STATE + 0x20, &gn, 4);
 }
 /* frames queued in the game, -1 = no ring yet (payload not installed / game not running) */
+static void lb_watch(uint32_t rpos, uint32_t queued);
 static long ri_fill(void) {
     struct ri_st st;
     if (g_gpid < 0 || !ri_state(&st) || !st.ring) { g_ri_ring = 0; return -1; }
@@ -304,6 +311,7 @@ static long ri_fill(void) {
     if (q > RI_NFR) {                          /* the cave restarted from our position: start again there */
         g_ri_w = st.rpos; gwr(g_gbase + RI_STATE + 0x10, &g_ri_w, 4); q = 0;
     }
+    lb_watch(st.rpos, q);
     return (long)q;
 }
 static void ri_pkt(uint8_t type, const void *data, int bytes) {
@@ -322,6 +330,156 @@ static void ri_pkt(uint8_t type, const void *data, int bytes) {
     gwr(g_gbase + RI_STATE + 0x10, &g_ri_w, 4);
 }
 // 1 in a vehicle, 0 on foot, -1 unknown (no player ped yet / loading)
+// ---------------- live broadcast (idea from lowbit's viradio, PR #122) ----------------
+/* Custom runs like a real station: while nobody hears it (the game does not take music from the ring) its time keeps
+   going, so tuning back in lands where the station is now (maybe the next song). Time = the game clock (u32 ms at RVA
+   0xAD9857C, lowbit: stops in the pause menu, 1/10 speed under the radio wheel), so the pause menu holds the song.
+   The car with its engine running keeps taking music, so it never counts as away. */
+#define RVA_GAME_MS 0xAD9857Cu
+static uint32_t g_lb_rpos, g_lb_ms;
+static int g_lb_have, g_lb_away;
+static double g_lb_jump;                        /* > 0: seconds the station moved on while away */
+static void lb_watch(uint32_t rpos, uint32_t queued) {
+    uint32_t ms;
+    if (!grd(g_gbase + RVA_GAME_MS, &ms, 4)) { g_lb_have = 0; return; }
+    if (!g_lb_have) { g_lb_have = 1; g_lb_rpos = rpos; g_lb_ms = ms; g_lb_away = 0; return; }
+    if (rpos != g_lb_rpos) {
+        uint32_t away = ms - g_lb_ms;
+        if (g_lb_away && away > 1500 && away < 6u * 3600 * 1000) {
+            g_lb_jump = away / 1000.0;
+            L("broadcast: back on Custom after %.1f s (game time) away", g_lb_jump);
+        }
+        g_lb_rpos = rpos; g_lb_ms = ms; g_lb_away = 0;
+    } else if (queued >= RI_HIGH / 2 && ms - g_lb_ms > 1500) g_lb_away = 1;   /* full and nobody takes it */
+    else if (queued < RI_HIGH / 2) g_lb_ms = ms;                               /* we are behind, not them */
+}
+
+// ---------------- loudness levelling (idea from lowbit's viradio, PR #122) ----------------
+/* ITU-R BS.1770 integrated loudness (K-weighting, 400 ms blocks with 75 % overlap, gates -70 LUFS absolute and
+   -10 LU relative), measured once per song in the player's idle time and cached in loudness.txt. Each song is then
+   played at g_target LUFS (gain limited to -24..+6 dB), with a peak limiter so it never clips. */
+#define LOUD_CACHE DIR_ "/loudness.txt"
+static double g_lufs[MAXT];                     /* 0 = not measured yet, <= -99 = could not */
+static double g_dur[MAXT];                      /* seconds, 0 = unknown, < 0 = unreadable */
+static long g_fsize[MAXT];
+static long fsize(const char *p) { struct stat st; return stat(p, &st) ? -1 : (long)st.st_size; }
+static float track_gain(int i) {
+    if (g_target == 0) return 1.0f;
+    double l = i >= 0 && i < g_nt ? g_lufs[i] : 0, db;
+    if (l > -99 && l < 0) db = g_target - l;
+    else db = g_target + 8;                     /* not measured yet: a typical modern master (about -8 LUFS) */
+    if (db < -24) db = -24;
+    if (db > 6) db = 6;
+    return (float)pow(10, db / 20);
+}
+static double track_dur(int i) {
+    if (g_dur[i] == 0) {
+        unsigned r = 0, c = 0; vr_dec *d = vr_open(g_tracks[i], &r, &c);
+        unsigned long long n = d ? vr_length(d) : 0;
+        g_dur[i] = d && n && r ? (double)n / r : -1;
+        if (d) vr_close(d);
+    }
+    return g_dur[i];
+}
+static struct {
+    int track; vr_dec *d; unsigned rate, ch, hop, in_hop;
+    double b[3], a[3], ha[3], z[2][4], acc, *sub; size_t nsub, cap; long total;
+} g_m = { .track = -1 };
+static void meter_open(int i) {
+    memset(&g_m, 0, sizeof g_m);
+    g_m.track = i;
+    if (!(g_m.d = vr_open(g_tracks[i], &g_m.rate, &g_m.ch)) || !g_m.rate) return;
+    double fs = g_m.rate, f0 = 1681.974450955533, G = 3.999843853973347, Q = 0.7071752369554196;   /* stage 1: high shelf */
+    double K = sin(M_PI * f0 / fs) / cos(M_PI * f0 / fs), Vh = pow(10, G / 20), Vb = pow(Vh, 0.4996667741545416), a0 = 1 + K / Q + K * K;
+    g_m.b[0] = (Vh + Vb * K / Q + K * K) / a0; g_m.b[1] = 2 * (K * K - Vh) / a0; g_m.b[2] = (Vh - Vb * K / Q + K * K) / a0;
+    g_m.a[1] = 2 * (K * K - 1) / a0; g_m.a[2] = (1 - K / Q + K * K) / a0;
+    f0 = 38.13547087602444; Q = 0.5003270373238773;                                                 /* stage 2: high pass */
+    K = sin(M_PI * f0 / fs) / cos(M_PI * f0 / fs); a0 = 1 + K / Q + K * K;
+    g_m.ha[1] = 2 * (K * K - 1) / a0; g_m.ha[2] = (1 - K / Q + K * K) / a0;
+    g_m.hop = g_m.rate / 10;                     /* 100 ms sums: 4 make a 400 ms block, stepping 100 ms */
+}
+static double gated(void) {
+    double sum = 0, g = 0; size_t nb = 0, ng = 0;
+    for (size_t i = 3; i < g_m.nsub; i++) {
+        double p = (g_m.sub[i] + g_m.sub[i - 1] + g_m.sub[i - 2] + g_m.sub[i - 3]) / 4;
+        if (-0.691 + 10 * log10(p + 1e-20) > -70) { sum += p; nb++; }
+    }
+    if (!nb) return -100;
+    double rel = -0.691 + 10 * log10(sum / nb) - 10;
+    for (size_t i = 3; i < g_m.nsub; i++) {
+        double p = (g_m.sub[i] + g_m.sub[i - 1] + g_m.sub[i - 2] + g_m.sub[i - 3]) / 4, l = -0.691 + 10 * log10(p + 1e-20);
+        if (l > -70 && l > rel) { g += p; ng++; }
+    }
+    return ng ? -0.691 + 10 * log10(g / ng) : -100;
+}
+static void meter_finish(void) {
+    int i = g_m.track;
+    double l = g_m.d ? gated() : -100, dur = g_m.d && g_m.rate ? (double)g_m.total / g_m.rate : 0;
+    if (g_m.d) vr_close(g_m.d);
+    free(g_m.sub);
+    g_lufs[i] = l;
+    if (dur > 0) g_dur[i] = dur;
+    FILE *f = fopen(LOUD_CACHE, "a");
+    if (f) { fprintf(f, "%.2f %.3f %ld %s\n", l, dur, g_fsize[i], g_tracks[i]); fclose(f); }
+    L("loudness: %.1f LUFS, %.0f s: %s", l, dur, g_tracks[i]);
+    memset(&g_m, 0, sizeof g_m); g_m.track = -1;
+}
+/* a slice of work (about 16k frames): the next song without a value, starting with the one on air */
+static void meter_step(void) {
+    if (g_target == 0) return;
+    if (g_m.track < 0) {
+        for (int k = 0; k < g_nt && g_m.track < 0; k++) {
+            int i = (g_cur + k) % g_nt;
+            if (g_lufs[i] != 0) continue;
+            meter_open(i);
+            if (!g_m.d) meter_finish();          /* unreadable: stored as -100 */
+            else break;
+        }
+        if (g_m.track < 0) return;
+    }
+    static int16_t buf[2048 * 8];
+    for (int chunk = 0; chunk < 8; chunk++) {
+        long n = vr_read(g_m.d, buf, 2048);
+        if (n <= 0) { meter_finish(); return; }
+        g_m.total += n;
+        unsigned chs = g_m.ch > 2 ? 2 : g_m.ch;
+        for (long i = 0; i < n; i++) {
+            for (unsigned c = 0; c < chs; c++) {
+                double x = buf[i * g_m.ch + c] / 32768.0, *z = g_m.z[c];
+                double y1 = g_m.b[0] * x + z[0];
+                z[0] = g_m.b[1] * x - g_m.a[1] * y1 + z[1];
+                z[1] = g_m.b[2] * x - g_m.a[2] * y1;
+                double y2 = y1 + z[2];                 /* high pass: b = {1, -2, 1} */
+                z[2] = -2 * y1 - g_m.ha[1] * y2 + z[3];
+                z[3] = y1 - g_m.ha[2] * y2;
+                g_m.acc += y2 * y2;
+            }
+            if (++g_m.in_hop == g_m.hop) {
+                if (g_m.nsub == g_m.cap) {
+                    size_t cap = g_m.cap ? g_m.cap * 2 : 4096; double *np = realloc(g_m.sub, cap * sizeof *np);
+                    if (!np) { meter_finish(); return; }
+                    g_m.sub = np; g_m.cap = cap;
+                }
+                g_m.sub[g_m.nsub++] = g_m.acc / g_m.hop * (chs == 1 ? 2 : 1);   /* mono counts on both sides */
+                g_m.acc = 0; g_m.in_hop = 0;
+            }
+        }
+    }
+}
+static void load_loudness(void) {
+    for (int i = 0; i < g_nt; i++) g_fsize[i] = fsize(g_tracks[i]);
+    FILE *f = fopen(LOUD_CACHE, "r"); char line[700]; int hit = 0;
+    while (f && fgets(line, sizeof line, f)) {
+        double l, dur; long sz; int off = 0;
+        if (sscanf(line, "%lf %lf %ld %n", &l, &dur, &sz, &off) < 3 || !off) continue;
+        for (char *q = line; *q; q++) if (*q == '\r' || *q == '\n') { *q = 0; break; }
+        for (int i = 0; i < g_nt; i++)
+            if (!strcmp(g_tracks[i], line + off) && g_fsize[i] == sz) { g_lufs[i] = l; if (dur > 0) g_dur[i] = dur; hit++; }
+    }
+    if (f) fclose(f);
+    L("loudness: target %.1f LUFS, %d of %d songs known from loudness.txt", g_target, hit, g_nt);
+}
+
 static int in_vehicle(void) {
     uint64_t ped = 0, words = 0, tbl = 0, cbase = 0, cstride = 0;
     uint32_t id = 0, slots = 0, fl = 0;
@@ -374,11 +532,15 @@ static int wait_room(void) {
         int c = poll_cmd();
         if (!c) c = poll_game();
         if (c) return c;
-        if (g_paused) { usleep(20000); continue; }
+        if (g_paused) { g_lb_have = 0; meter_step(); usleep(20000); continue; }
         if (g_inject) {                        /* no ring yet: wait (the cave allocates it on its first call) */
             long q = ri_fill();
+            if (g_lb_jump > 0) return C_JUMP;
             if (q >= 0 && q < RI_HIGH) return C_NONE;
-            usleep(q < 0 ? 100000 : 20000);
+            double t0 = now_s(), want = q < 0 ? 0.1 : 0.02;
+            meter_step();                      /* idle time: measure loudness */
+            double left = want - (now_s() - t0);
+            usleep(left > 0.001 ? (useconds_t)(left * 1e6) : 1000);
             continue;
         }
         long q = ping();
@@ -388,16 +550,22 @@ static int wait_room(void) {
 }
 
 // plays one track; returns the command that ended it (C_NONE = track finished)
-static int play(const char *path) {
+static double g_pos_s;                         /* seconds of the current song sent so far */
+static float g_lvl, g_lim = 1;                  /* song level gain (glides), limiter gain */
+static int play(const char *path, double start) {
     unsigned rate = 0, ch = 0;
     vr_dec *d = vr_open(path, &rate, &ch);
     if (!d) { L("cannot open %s", path); return C_NONE; }
+    g_pos_s = 0;
+    if (start > 0.5 && !vr_seek(d, (unsigned long long)(start * rate))) g_pos_s = start;
+    g_lvl = track_gain(g_cur);
     notify("📻 %s", title_of(path, g_title, sizeof g_title));
     if (g_inject) { snprintf(g_ri_title, sizeof g_ri_title, "%s", g_title); ri_title(); }
-    L("playing %s (%u Hz, %u ch)", path, rate, ch);
+    L("playing %s (%u Hz, %u ch) at %.0f s, level %.2f", path, rate, ch, g_pos_s, g_lvl);
     static int16_t in[CHUNK * 8];
     static int16_t src[(CHUNK + 1) * 2];
     static int16_t out[PKT * 2];
+    static float outf[PKT * 2];
     double step = rate / 48000.0, pos = 0;
     int k = 0, have_last = 0, cmd = C_NONE;
     for (;;) {
@@ -414,11 +582,21 @@ static int play(const char *path) {
         for (; pos < (double)got; pos += step) {             // linear resample to 48 kHz
             int i = (int)pos;
             double f = pos - i;
-            out[2 * k] = (int16_t)((1 - f) * src[2 * i] + f * src[2 * i + 2]);
-            out[2 * k + 1] = (int16_t)((1 - f) * src[2 * i + 1] + f * src[2 * i + 3]);
+            outf[2 * k] = (float)((1 - f) * src[2 * i] + f * src[2 * i + 2]);
+            outf[2 * k + 1] = (float)((1 - f) * src[2 * i + 1] + f * src[2 * i + 3]);
             if (++k == PKT) {
                 if ((cmd = wait_room())) goto done;
+                /* level (glides to the measured value) and a peak limiter: never above 30000 */
+                float g0 = g_lvl, g1 = g_lvl + (track_gain(g_cur) - g_lvl) * 0.02f, peak = 0;
+                for (int j = 0; j < PKT * 2; j++) { float v = fabsf(outf[j]) * g1; if (v > peak) peak = v; }
+                if (peak * g_lim > 30000.0f) g_lim = 30000.0f / peak;
+                for (int j = 0; j < PKT; j++) {
+                    float g = (g0 + (g1 - g0) * j / PKT) * g_lim;
+                    for (int c = 0; c < 2; c++) { float v = outf[2 * j + c] * g; out[2 * j + c] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
+                }
+                g_lvl = g1; g_lim += (1.0f - g_lim) * 0.002f;
                 pkt(2, out, PKT * 4);
+                g_pos_s += (double)PKT / 48000.0;
                 k = 0;
             }
         }
@@ -426,7 +604,10 @@ static int play(const char *path) {
         src[0] = src[2 * got];
         src[1] = src[2 * got + 1];
     }
-    if (k) pkt(2, out, k * 4);
+    if (k) {
+        for (int j = 0; j < k * 2; j++) { float v = outf[j] * g_lvl * g_lim; out[j] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
+        pkt(2, out, k * 4);
+    }
 done:
     vr_close(d);
     return cmd;
@@ -464,6 +645,7 @@ int main(void) {
         for (int i = g_nt - 1; i > 0; i--) { int j = rand() % (i + 1); char *x = g_tracks[i]; g_tracks[i] = g_tracks[j]; g_tracks[j] = x; }
     }
     L("%d tracks, shuffle %d, volume %d, mode %s", g_nt, g_shuffle, g_volume, g_mode_car ? "car" : "always");
+    load_loudness();
 
     g_inject = access(DIR_ "/tv.txt", F_OK) != 0;   /* default: the game's own radio; tv.txt = old ShellUI TV path */
     if (g_inject) L("inject: music through the game's own radio (wave player), no TV service");
@@ -480,11 +662,36 @@ int main(void) {
     pkt(1, NULL, 0);
     apply_pause();                             /* starts Off unless autostart=1 */
 
-    int i = 0;
+    int i = 0; double start = 0;
+    if (g_inject) {                            /* live broadcast: on air from a random song and point */
+        srand((unsigned)time(NULL) ^ (unsigned)getpid());
+        i = rand() % g_nt;
+        double d = track_dur(i);
+        start = d > 30 ? (rand() % 1000) / 1000.0 * (d - 20) : 0;
+        L("broadcast starts at song %d/%d, %.0f s in", i + 1, g_nt, start);
+    }
     for (;;) {
         g_cur = i;
-        int c = play(g_tracks[i]);
+        int c = play(g_tracks[i], start);
+        start = 0;
         if (c == C_STOP) break;
+        if (c == C_JUMP) {                     /* the station moved on while nobody listened */
+            double t = g_pos_s - (double)RI_HIGH / 48000.0 + g_lb_jump, total = 0;
+            g_lb_jump = 0;
+            pkt(8, NULL, 0);
+            for (int k = 0; k < g_nt; k++) { double d = track_dur(k); if (d > 0) total += d; }
+            if (total > 1 && t > total) t = fmod(t, total);
+            for (int guard = 0; guard < g_nt * 2; guard++) {
+                double d = track_dur(i);
+                if (d > 0 && t < d - 1) break;
+                t -= d > 0 ? d : 0;
+                if (t < 0) t = 0;
+                i = (i + 1) % g_nt;
+            }
+            start = t;
+            L("broadcast: on air now song %d/%d at %.0f s", i + 1, g_nt, start);
+            continue;
+        }
         if (c == C_NEXT || c == C_PREV) pkt(8, NULL, 0);   // drop what is still queued of this track
         i = c == C_PREV ? (i + g_nt - 1) % g_nt : (i + 1) % g_nt;
     }
