@@ -71,7 +71,12 @@ static double now_s(void) {
     return ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
+/* radio inject (RADIO-INJECT.md, default; /data/vi-patch/radio/tv.txt = old TV path): the music goes into the game's own wave player
+   through a ring in game memory instead of the ShellUI TV service. */
+static int g_inject;
+static void ri_pkt(uint8_t type, const void *data, int bytes);
 static void pkt(uint8_t type, const void *data, int bytes) {
+    if (g_inject) { ri_pkt(type, data, bytes); return; }
     static uint8_t b[sizeof(struct vr_hdr) + PKT * 4];
     struct vr_hdr h = {{'V', 'R', 'A', 'D'}, type, 0, 0, g_seq++};
     memcpy(b, &h, sizeof h);
@@ -250,6 +255,72 @@ static pid_t find_gta(void) {
     return found;
 }
 static int grd(uint64_t va, void *dst, size_t n) { return g_gpid >= 0 && onion_proc_copyout(g_gpid, va, dst, n) == 0; }
+static int gwr(uint64_t va, const void *src, size_t n) { return g_gpid >= 0 && onion_proc_copyin(g_gpid, va, src, n) == 0; }
+
+// ---------------- radio inject: ring in game memory (runs/radioinject/ri.c, state at RVA 0xE7C6E00) ----------------
+#define RI_STATE  0xE7C6E00u
+#define RI_MAGIC  0x44415249u                  /* "IRAD", written by the payload */
+#define RI_NFR    65536u                       /* ring frames */
+#define RI_BLK    0xC00u                       /* the cave's block before the ring data */
+#define RI_HIGH   (48000 * 3 / 10)             /* keep 0.3 s queued in the game */
+struct ri_st { uint64_t mallocfn, ring; uint32_t wpos, rpos, target, clock; float gain; uint32_t have, lock, ver; };
+static uint64_t g_ri_ring;                     /* ring we are writing to (0 = not ready) */
+static uint32_t g_ri_w;                        /* our write position (frames) */
+static uint32_t g_ri_flush;
+static double g_ri_log;
+#define RI_TITLE  0xE7C6CC0u                   /* song line text (192 B), shown under Custom through names key VIP_RADIO_SONG */
+static char g_ri_title[192];
+static void ri_title(void) {                   /* the current song name into the game (also after the game cleared it) */
+    if (g_gpid < 0) return;
+    size_t n = strnlen(g_ri_title, sizeof g_ri_title - 1);
+    char b[192]; memcpy(b, g_ri_title, n); b[n] = 0;
+    gwr(g_gbase + RI_TITLE, b, n + 1);
+}
+static int ri_state(struct ri_st *st) {
+    return grd(g_gbase + RI_STATE, st, sizeof *st) && st->ver == RI_MAGIC;
+}
+static void ri_gain(void) {
+    float gn = (float)(g_volume < 0 ? 0 : g_volume > 100 ? 100 : g_volume) / 100.0f / 32768.0f;
+    gwr(g_gbase + RI_STATE + 0x20, &gn, 4);
+}
+/* frames queued in the game, -1 = no ring yet (payload not installed / game not running) */
+static long ri_fill(void) {
+    struct ri_st st;
+    if (g_gpid < 0 || !ri_state(&st) || !st.ring) { g_ri_ring = 0; return -1; }
+    if (st.ring != g_ri_ring) {                /* new ring (game start): continue where the cave reads */
+        g_ri_ring = st.ring; g_ri_w = st.rpos;
+        gwr(g_gbase + RI_STATE + 0x10, &g_ri_w, 4);
+        ri_gain();
+        ri_title();
+        L("inject: ring %llx, read pos %u, target %x", (unsigned long long)st.ring, st.rpos, st.target);
+    }
+    if (now_s() - g_ri_log > 60) {
+        g_ri_log = now_s();
+        ri_title();
+        uint32_t c[4] = {0}; grd(g_gbase + RI_STATE + 0x30, c, 16);
+        L("inject: w %u r %u target %x calls %u hits %u under %u allocs %u", g_ri_w, st.rpos, st.target, c[0], c[1], c[2], c[3]);
+    }
+    uint32_t q = g_ri_w - st.rpos;
+    if (q > RI_NFR) {                          /* the cave restarted from our position: start again there */
+        g_ri_w = st.rpos; gwr(g_gbase + RI_STATE + 0x10, &g_ri_w, 4); q = 0;
+    }
+    return (long)q;
+}
+static void ri_pkt(uint8_t type, const void *data, int bytes) {
+    if (type == 5) { ri_gain(); return; }      /* volume: g_volume is already set */
+    if (type == 8) {                           /* next / previous: drop what is queued */
+        g_ri_flush++; gwr(g_gbase + RI_STATE + 0x40, &g_ri_flush, 4); return;
+    }
+    if (type != 2 || !g_ri_ring || bytes <= 0) return;
+    const uint8_t *p = data;
+    uint32_t n = (uint32_t)bytes / 4;
+    while (n) {
+        uint32_t at = g_ri_w & (RI_NFR - 1), k = RI_NFR - at < n ? RI_NFR - at : n;
+        if (!gwr(g_ri_ring + RI_BLK + (uint64_t)at * 4, p, (size_t)k * 4)) { L("inject: ring write failed"); g_ri_ring = 0; return; }
+        g_ri_w += k; p += k * 4; n -= k;
+    }
+    gwr(g_gbase + RI_STATE + 0x10, &g_ri_w, 4);
+}
 // 1 in a vehicle, 0 on foot, -1 unknown (no player ped yet / loading)
 static int in_vehicle(void) {
     uint64_t ped = 0, words = 0, tbl = 0, cbase = 0, cstride = 0;
@@ -281,19 +352,19 @@ static int poll_game(void) {
             else L("game: GTA VI not running");
         }
     }
-    if (g_gpid < 0) { g_auto_pause = g_mode_car; apply_pause(); return C_NONE; }
+    if (g_gpid < 0) { g_auto_pause = g_mode_car && !g_inject; apply_pause(); return C_NONE; }
     if (t - g_vpoll >= 0.25) {
         g_vpoll = t;
         int v = in_vehicle();
         if (v >= 0 && v != g_inveh) { L("vehicle: %s", v ? "in" : "out"); g_inveh = v; }
     }
-    g_auto_pause = g_mode_car && g_inveh != 1;
+    g_auto_pause = g_mode_car && g_inveh != 1 && !g_inject;   /* inject: the game decides where it is heard */
     apply_pause();
     return C_NONE;
 }
 
 static void apply_mode(void) {
-    g_auto_pause = g_mode_car && (g_gpid < 0 || g_inveh != 1);
+    g_auto_pause = g_mode_car && (g_gpid < 0 || g_inveh != 1) && !g_inject;
     apply_pause();
 }
 
@@ -304,6 +375,12 @@ static int wait_room(void) {
         if (!c) c = poll_game();
         if (c) return c;
         if (g_paused) { usleep(20000); continue; }
+        if (g_inject) {                        /* no ring yet: wait (the cave allocates it on its first call) */
+            long q = ri_fill();
+            if (q >= 0 && q < RI_HIGH) return C_NONE;
+            usleep(q < 0 ? 100000 : 20000);
+            continue;
+        }
         long q = ping();
         if (q < 0 || q < HIGH) return C_NONE;
         usleep(20000);
@@ -316,6 +393,7 @@ static int play(const char *path) {
     vr_dec *d = vr_open(path, &rate, &ch);
     if (!d) { L("cannot open %s", path); return C_NONE; }
     notify("📻 %s", title_of(path, g_title, sizeof g_title));
+    if (g_inject) { snprintf(g_ri_title, sizeof g_ri_title, "%s", g_title); ri_title(); }
     L("playing %s (%u Hz, %u ch)", path, rate, ch);
     static int16_t in[CHUNK * 8];
     static int16_t src[(CHUNK + 1) * 2];
@@ -387,7 +465,9 @@ int main(void) {
     }
     L("%d tracks, shuffle %d, volume %d, mode %s", g_nt, g_shuffle, g_volume, g_mode_car ? "car" : "always");
 
-    if (vr_inject_service(Ls) < 0) { notify("📻 speaker service could not start (radio.log)"); return 1; }
+    g_inject = access(DIR_ "/tv.txt", F_OK) != 0;   /* default: the game's own radio; tv.txt = old ShellUI TV path */
+    if (g_inject) L("inject: music through the game's own radio (wave player), no TV service");
+    else if (vr_inject_service(Ls) < 0) { notify("📻 speaker service could not start (radio.log)"); return 1; }
 
     g_sock = socket(AF_INET, SOCK_DGRAM, 0);
     struct timeval tv = {.tv_sec = 0, .tv_usec = 200 * 1000};
