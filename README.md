@@ -72,7 +72,7 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 - **No lens flare**: removes lens flares from the sun and lights.
 
-- **No Camera Shake**: removes the camera shake when shooting, from explosions and while driving fast. In the payload it is a row in the **VI-PATCH** tab → **Camera** (off by default).
+- **No Camera Shake**: removes the camera shake when shooting, from explosions and while driving fast.
 
 - **Color filter (payload only)**: give the whole game a color look from the VI-PATCH tab → Picture. Color Filter picks the look Changes live and is kept for the next start; the game's own effects (and cutscenes that use them) take over while they run. **Needs Unlock hidden settings**. Made by [SoftCastleCode](https://github.com/SoftCastleCode).
 
