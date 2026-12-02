@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Move a patches.h group's caves to new addresses without rebuilding them (needs capstone: pip install capstone).
 
-  python3 relocate_cave.py <group array> OLD_START:OLD_END=NEW_START [...]
+  python3 relocate_cave.py <group array | -> [NAME@0xADDR=HEX ...] OLD_START:OLD_END=NEW_START [...]
+
+NAME@0xADDR=HEX adds a code blob that is not a patches.h line (a cave the payload writes itself, e.g. CAP_HEX);
+it is moved / re-aimed like the group's code and printed as "NAME 0xNEW HEX". All groups and blobs of one call
+share the ranges, so caves that jump into each other stay consistent.
 
 Every cave line of the group (text zone = code, bss zone = data) inside a moved range is moved, and every
 rip-relative operand and rel8/rel32 branch in the group's code (caves and hook sites) is re-aimed: targets inside
@@ -42,9 +46,13 @@ def parse_group(path, name):
 def main():
     if len(sys.argv) < 3:
         die(__doc__)
-    lines = parse_group("patches.h", sys.argv[1])
-    ranges = []
+    lines = [] if sys.argv[1] == "-" else parse_group("patches.h", sys.argv[1])
+    ranges, blobs = [], []
     for arg in sys.argv[2:]:
+        m = re.fullmatch(r"(\w+)@(0x[0-9a-fA-F]+)=([0-9a-fA-F]+)", arg)
+        if m:
+            blobs.append((m.group(1), int(m.group(2), 16), bytes.fromhex(m.group(3))))
+            continue
         m = re.fullmatch(r"(0x[0-9a-fA-F]+):(0x[0-9a-fA-F]+)=(0x[0-9a-fA-F]+)", arg)
         if not m:
             die(f"bad range {arg!r}")
@@ -69,6 +77,10 @@ def main():
             segs[-1]["origs"].append(o)
         else:
             segs.append(dict(start=a, end=a + n, bytes=bytearray(nw), parts=[n], origs=[o]))
+    for name, a, b in blobs:
+        if any(sg["start"] < a + len(b) and a < sg["end"] for sg in segs):
+            die(f"blob {name} at {a:#x} overlaps another segment")
+        segs.append(dict(start=a, end=a + len(b), bytes=bytearray(b), parts=[len(b)], origs=["00" * len(b)], name=name))
     for s in segs:
         code = not (BSS[0] <= s["start"] < BSS[1])
         s["code"] = code
@@ -120,9 +132,13 @@ def main():
             if 0x400000 <= v < 0x10400000 and v & 0xFFFFFFFF00000000 == 0 and v > 0x1000000:
                 die(f"data {s['start'] + i:#x}: {v:#x} looks like an eboot address, fix it by hand")
 
-    print(f"/* relocate_cave.py {' '.join(sys.argv[1:])}: {n_fix} displacement(s) re-aimed */")
+    shown = [a if "@" not in a else a.split("=")[0] + "=..." for a in sys.argv[1:]]
+    print(f"/* relocate_cave.py {' '.join(shown)}: {n_fix} displacement(s) re-aimed */")
     for s in segs:
         a, b = s["start"], bytes(out[id(s)])
+        if "name" in s:
+            print(f"{s['name']} {remap(a):#x} {b.hex()}")
+            continue
         na = remap(a)
         for n, o in zip(s["parts"], s["origs"]):
             chunk, b = b[:n], b[n:]

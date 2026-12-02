@@ -33,16 +33,11 @@ text   | 0x8F6AC00 | 0x8F6AD1E   | Mandy replaces Lucia   | charswap | asm/swaps
 text   | 0x8F6AC00 | 0x8F6AD1E   | Vicky replaces Lucia   | charswap | asm/swapstream.asm
 text   | 0x8F6AD20 | 0x8F6ADB0   | Own block loader       |          | asm/ownload.asm, one-shot (payload own memory block), 143 B
 text   | 0x8F6AE00 | 0x8F6AE6D   | No clothing            |          |
-text   | 0x8F6AE70 | 0x8F6AFE0   | Custom radio           |          | radioinject/icon.ld (icon hook, 312 B used)
-text   | 0x8F6AFE0 | 0x8F6B000   | Custom radio           |          | "no song line" cave (RI_BLANK)
+text   | 0x8F6AE70 | 0x8F6AFE0   | Custom radio           |          | radioinject/icon.ld icon hook, 312 B used. Stays here: in the own block the game closed on wheel scroll (it starts a game thread)
 text   | 0x8F6B000 | 0x8F6B3B1   | Freecam                |          | asm/freecam.asm
-text   | 0x8F6B400 | 0x8F6B591   | Custom radio           |          | gate / quiet / randpick / notrack caves
-text   | 0x8F6B600 | 0x8F6B6B3   | Custom radio           |          | one-shot name capture (CAP_CAVE)
-text   | 0x8F6B700 | 0x8F6B744   | Custom radio           |          | radio/custom/offcave.asm
-text   | 0x8F6B744 | 0x8F6B76C   | Custom radio           |          | next-skip cave
-text   | 0x8F6B780 | 0x8F6B880   | Custom radio           |          | radio/custom/skipcave.asm
+text   | 0x8F6B700 | 0x8F6B744   | Custom radio           |          | radio/custom/offcave.asm (clone mode: tv.txt; written by radiocustom.elf)
+text   | 0x8F6B780 | 0x8F6B880   | Custom radio           |          | radio/custom/skipcave.asm (clone mode: tv.txt; written by radiocustom.elf)
 text   | 0x8F6B880 | 0x8F6B992   | Unlock hidden settings |          | names cave 2 / owntab
-text   | 0x8F6B9A0 | 0x8F6BC00   | Custom radio           |          | radioinject/link.ld (radio inject, 591 B used)
 text   | 0x8F6BC00 | 0x8F6BDC2   | Gyro aim XML           |          | gyro/xml build text 2
 text   | 0x8F6BE00 | 0x8F6BEF0   | 120 Hz                 |          | hz120/hzopen.asm
 text   | 0x8F6BF00 | 0x8F6BF5A   | No Bloom               |          |
@@ -71,3 +66,8 @@ own    | 0xE800600 | 0xE800800   | Gyro aim               |          | gyro/link
 own    | 0xE800800 | 0xE800900   | Gyro aim               |          | constants (gyro/link.ld .rodata), 120 B used
 own    | 0xE800900 | 0xE800A00   | Gyro aim               |          | settings / state (gyro.c struct S, GY_S)
 own    | 0xE801000 | 0xE801100   | Color filter           |          | own presets' params (CF_HOST_BUF, 21 x 12 B)
+own    | 0xE802000 | 0xE8021A0   | Custom radio           |          | gate / quiet / randpick / notrack caves (1.9.1: 0x8F6B400..)
+own    | 0xE802200 | 0xE802230   | Custom radio           |          | next-skip cave (1.9.1: 0x8F6B744)
+own    | 0xE802300 | 0xE8023C0   | Custom radio           |          | one-shot name capture, CAP_CAVE 179 B (1.9.1: 0x8F6B600)
+own    | 0xE802400 | 0xE802420   | Custom radio           |          | "no song line" cave RI_BLANK 20 B (1.9.1: 0x8F6AFE0)
+own    | 0xE802800 | 0xE802C00   | Custom radio           |          | radioinject/link.ld radio inject, 591 B used (1.9.1: 0x8F6B9A0)

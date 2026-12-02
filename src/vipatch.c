@@ -1351,18 +1351,18 @@ static void rc_ui_entry(uint64_t obj, uint32_t tpl_hash) {
     lg("Radio: UI entry fd094486 not found: name entry skipped");
 }
 /* Name (RADIO-SYSTEM.md sec. 11-13, live-proven capture): the wheel only works with real game text objects. After the
-   UI entry write, a one-shot capture cave (runs\radiosys\capture2.asm, 179 B at 0x8F6B600) is chained in front of the
+   UI entry write, a one-shot capture cave (runs\radiosys\capture2.asm, 179 B at CAP_CAVE) is chained in front of the
    payload names cave: site 0x1F6B340 e93b050007909090 -> e9bb020007909090. When the wheel asks key 0xFD094486, the cave
    runs the original lookup and stores the object ptr (0xE7C7180), a hit count (0xE7C7188) and a copy (0xE7C7190).
    v2: the cave itself writes "Custom\0" into that object's string right away (same checks: vtable VA 0xA7B7D20, >= 7
    chars; counter 0xE7C718C), so the first wheel view already reads "Custom". rc_fast (250 ms) then re-checks (or writes
    it if the cave did not) and puts the site back to the payload names jump. Other keys go to the names cave as before. */
-#define CAP_CAVE  0x8F6B600u
+#define CAP_CAVE  0xE802300u     /* own memory block (was 0x8F6B600) */
 #define CAP_RES   0xE7C7180u
 #define CAP_SITE  0x1F6B340u
-static const char CAP_HEX[] = "81fe864409fd7405e9730200004883ec08e8900000004883c408ff0568bb850548890559bb85054885c07479515231c9488b140850488d0554bb8505488914085883c10883f93072e7488b1031c950488b040a52488d1565bb85054889040a5a5883c10883f94072e5488d0db0c64401483908752e488b50084885d2742531c9803c0a00741dffc183f90772f3c7024375737466c742046f6dc6420600ff05e9ba85055a59c3554889e541574156e995fcfff8";
+static const char CAP_HEX[] = "81fe864409fd7405e9739576fa4883ec08e8900000004883c408ff05684efcff488905594efcff4885c07479515231c9488b140850488d05544efcff488914085883c10883f93072e7488b1031c950488b040a52488d15654efcff4889040a5a5883c10883f94072e5488d0db059bbfb483908752e488b50084885d2742531c9803c0a00741dffc183f90772f3c7024375737466c742046f6dc6420600ff05e94dfcff5a59c3554889e541574156e9958f76f3";
 static const uint8_t CAP_SITE_PAY[8] = { 0xe9, 0x3b, 0x05, 0x00, 0x07, 0x90, 0x90, 0x90 };   /* payload names jump */
-static const uint8_t CAP_SITE_NEW[8] = { 0xe9, 0xbb, 0x02, 0x00, 0x07, 0x90, 0x90, 0x90 };
+static const uint8_t CAP_SITE_NEW[8] = { 0xe9, 0xbb, 0x6f, 0x89, 0x0c, 0x90, 0x90, 0x90 };   /* site -> CAP_CAVE */
 static int g_rc_cap;                          /* 0 off, 1 waiting for the wheel, 2 done */
 static void rc_cap_install(void) {
     uint8_t site[8], cave[179], cur[179];
@@ -1374,7 +1374,7 @@ static void rc_cap_install(void) {
     if (phys_rw(g_base + CAP_RES, (void *)z, sizeof z, 1) || phys_rw(g_base + CAP_CAVE, cave, sizeof cave, 1) ||
         phys_rw(g_base + CAP_SITE, (void *)CAP_SITE_NEW, 8, 1)) { lg("Radio: capture install write failed"); phys_rw(g_base + CAP_SITE, (void *)CAP_SITE_PAY, 8, 1); return; }
     g_rc_cap = 1;
-    lg("Radio: name capture in (site 0x1F6B340 -> 0x8F6B600): waiting for the wheel to ask key fd094486");
+    lg("Radio: name capture in (site 0x%x -> 0x%x): waiting for the wheel to ask key fd094486", CAP_SITE, CAP_CAVE);
 }
 static void rc_cap_poll(void) {
     if (g_rc_cap != 1) return;
@@ -1420,6 +1420,8 @@ static void rc_tick(void) {
             next = now_ms() + 30000;
         }
     }
+    if (g_own_pending) return;               /* its caves live in the own memory block: made first */
+    if (!g_own) { if (g_rc_state >= 0) { lg("Radio: own memory block not in the game: Custom radio off this game"); g_rc_state = -1; } return; }
     if (g_rc_state < 0) return;
     uint64_t obj = 0; uint32_t count = 0, wheel = 0; uint64_t ped = 0;
     rc_rd(g_base + 0xDCEC6C0u, &obj, 8);
@@ -1505,14 +1507,14 @@ static void rc_pad(void) {
     g_pad_last = h;
 }
 /* Radio inject (RADIO-INJECT.md), default when Custom radio is on (tv.txt = old TV path): our songs through the game's own wave
-   player. Cave runs/radioinject/ri.c (591 B, RVA 0x8F6B9A0) = slot 0 of the wave player vtable (RVA 0xA395598, original
+   player. Cave runs/radioinject/ri.c (591 B at RI_CAVE) = slot 0 of the wave player vtable (RVA 0xA395598, original
    GenerateFrame 0x6049F0). State bss 0xE7C6E00 (struct RS in ri.c): +0 game malloc, +0x18 target station sound id,
    +0x20 gain, +0x2C "IRAD". The player (vi-radio.elf, inject mode) fills the ring the cave allocates.
    T1 (console-proven 2026-12-01): any car station. T2: Custom = the real hidden station 0xFD094486 ("Thrillbilly", list
    index 40) unlocked onto the wheel (asset +0x1 flags &= ~0x30, asset +0xC order = last, radio +0x978 = 1 list changed);
    target = its sound id (station +0x8, 52 live). No radiocustom clone in this mode. */
 #include "ri_cave.h"
-#define RI_CAVE  0x8F6B9A0u
+#define RI_CAVE  0xE802800u     /* own memory block (was 0x8F6B9A0) */
 #define RI_ST    0xE7C6E00u
 #define RI_VT    0xA395598u
 #define RI_GENF  0x6049F0u
@@ -1607,15 +1609,15 @@ static void ri_install(void) {
 }
 /* No song line under Custom (as in 1.9; user 2026-12-01: our song name is parked, RADIO-INJECT.md sec. 5). The game's
    "current track of a station" 0x1B482B0 answers NULL (no track) for Custom: 20-byte cave RI_BLANK compares rdi with the
-   unlocked station pointer (bss RI_BLANK_ST, written here) and otherwise chains to the 1.9 notrack cave 0x8F6B570
-   (Custom radio group: site 0x1B482B0 -> 0x8F6B570). All 19 callers handle NULL. */
-#define RI_BLANK    0x8F6AFE0u
+   unlocked station pointer (bss RI_BLANK_ST, written here) and otherwise chains to the notrack cave 0xE802170
+   (Custom radio group: site 0x1B482B0 -> 0xE802170). All 19 callers handle NULL. */
+#define RI_BLANK    0xE802400u     /* own memory block (was 0x8F6AFE0) */
 #define RI_BLANK_ST 0xE7C6E78u
 #define NOTRACK_SITE 0x1B482B0u
-static const uint8_t RI_BLANK_CODE[20] = { 0x48, 0x8b, 0x05, 0x91, 0xbe, 0x85, 0x05, 0x48, 0x39, 0xc7, 0x75, 0x03, 0x31, 0xc0, 0xc3,
-                                           0xe9, 0x7c, 0x05, 0x00, 0x00 };
-static const uint8_t NOTRACK_JMP[7] = { 0xe9, 0xbb, 0x32, 0x42, 0x07, 0x90, 0x90 };   /* 1.9: site -> 0x8F6B570 */
-static const uint8_t RI_BLANK_JMP[7] = { 0xe9, 0x2b, 0x2d, 0x42, 0x07, 0x90, 0x90 };  /* site -> RI_BLANK */
+static const uint8_t RI_BLANK_CODE[20] = { 0x48, 0x8b, 0x05, 0x71, 0x4a, 0xfc, 0xff, 0x48, 0x39, 0xc7, 0x75, 0x03, 0x31, 0xc0, 0xc3,
+                                           0xe9, 0x5c, 0xfd, 0xff, 0xff };
+static const uint8_t NOTRACK_JMP[7] = { 0xe9, 0xbb, 0x9e, 0xcb, 0x0c, 0x90, 0x90 };   /* Custom radio group: site -> notrack cave 0xE802170 */
+static const uint8_t RI_BLANK_JMP[7] = { 0xe9, 0x4b, 0xa1, 0xcb, 0x0c, 0x90, 0x90 };  /* site -> RI_BLANK */
 static int g_ri_blank;                        /* 0 not yet, 1 in, -1 off */
 static void ri_song(void) {
     if (!g_ri_st) return;
@@ -1692,7 +1694,7 @@ static void ri_label(void) {
 }
 /* Own wheel icon (RADIO-INJECT.md sec. 7; game facts from the user's notes + our dump decode, our own code). Custom's row
    uses the donor station's icon key (The Vault). That row's texture is swapped for ours; anything failing = The Vault stays.
-   1. ri_iconhook (runs/radioinject/icon.c, 312 B at RVA 0x8F6AE70) is chained in front of the names cave at the text
+   1. ri_iconhook (runs/radioinject/icon.c, 312 B at RI_ICONHOOK) is chained in front of the names cave at the text
       lookup 0x1F6B340 (a game UI thread). Pass 1: the UI image factory 0x8EE1900(1, 1, &{128, 128}, 0, 0, 0)
       (= RawImage::Create, format 1 RGBA) -> image, count +1. It never makes a GPU texture (+0x10 stays 0, any thread).
    2. image +0x38 -> plane {u32 w, u32 h, u64 pitch, u64 size, u8 *data}: 128 rows of 512 B from RI_ICON_RGBA (ri_icon.h,
@@ -1708,7 +1710,7 @@ static void ri_label(void) {
       the game's texture is kept (g_ic_orig) and ours put back if the row is rebuilt. */
 #include "ri_icon.h"
 #include "ri_iconhook.h"
-#define RI_ICONHOOK 0x8F6AE70u
+#define RI_ICONHOOK 0x8F6AE70u     /* stays in the eboot cave: moved to the own block, the game closed when the wheel was scrolled (console 2026-12-02); it starts a game thread (icon_worker) */
 #define RI_IC       0xE7C6E50u                 /* {u32 req, u32 done, u64 img, u64 tm, u64 pthread_create, u64 tex} 0x28 B */
 #define RI_HAL_A    0xAF8D9F0u                 /* bss pointers to the two UI HALs; HAL +0x9E80 = texture manager */
 #define RI_HAL_B    0xAF8D9F8u
