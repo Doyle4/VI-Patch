@@ -10,7 +10,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ZONES = {"text": (0x8F692DC, 0x8F6C000), "bss": (0xE7C54E8, 0xE7C8000)}
+ZONES = {"text": (0x8F692DC, 0x8F6C000), "bss": (0xE7C54E8, 0xE7C8000), "own": (0xE800000, 0xE840000)}
 XML_BASE = 0x400000                 # PS Patch System XML addresses are VAs with the eboot at 0x400000
 SKIP_DIRS = {"third_party"}
 SKIP_FILES = {"ri_icon.h"}          # texture data, no addresses
@@ -100,6 +100,8 @@ RX_RVA = re.compile(r"(\d+)\s*B at RVA\s*(0x[0-9a-fA-F]+)")
 def uses_generic(path):
     out, rel = [], os.path.relpath(path, HERE)
     for n, line in enumerate(open(path, encoding="utf-8", errors="replace"), 1):
+        if "caves:ignore" in line:          # an address only compared against (e.g. an old payload's), never used
+            continue
         for rx, size_of in ((RX_DEF, None), (RX_LD, None)):
             m = rx.match(line)
             if m:
