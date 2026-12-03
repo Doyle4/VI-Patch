@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <math.h>
 #include <unistd.h>
@@ -109,6 +110,7 @@ static void drain_service_log(void) {
 static int g_shuffle = 1, g_volume = 70, g_mode_car = 1;
 static double g_target = -12;                 /* loudness=: LUFS every song is levelled to (0 = off) */
 static int g_user_pause;                      /* defined below (= 1: starts Off); declared here for autostart= */
+static int g_use_tags = 1;                     /* radio.txt tags=0: song names from file names only (issue #146) */
 static void load_settings(void) {
     FILE *f = fopen(DIR_ "/radio.txt", "r");
     if (!f) {
@@ -125,6 +127,7 @@ static void load_settings(void) {
         else if (!strncmp(l, "mode=", 5)) g_mode_car = strncmp(l + 5, "always", 6) != 0;
         else if (!strncmp(l, "autostart=", 10)) g_user_pause = atoi(l + 10) == 0;
         else if (!strncmp(l, "loudness=", 9)) g_target = atof(l + 9);
+        else if (!strncmp(l, "tags=", 5)) g_use_tags = atoi(l + 5) != 0;
     }
     fclose(f);
 }
@@ -146,7 +149,145 @@ static void scan(const char *dir) {
     closedir(d);
 }
 static int cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+/* ---- song tags (issue #146): "Artist - Title" from the file's own tags, the file name when there are none ----
+   MP3: ID3v2.2/2.3/2.4 (TIT2/TPE1, TT2/TP1; Latin-1, UTF-16 with BOM, UTF-16BE, UTF-8), else ID3v1 at the end.
+   FLAC: VORBIS_COMMENT TITLE= / ARTIST=. Out as UTF-8, control chars become spaces. */
+static void tg_put(char *o, size_t n, size_t *k, uint32_t c) {
+    if (c < 0x20 || c == 0x7F) c = ' ';
+    char t[4]; int m;
+    if (c < 0x80) { t[0] = (char)c; m = 1; }
+    else if (c < 0x800) { t[0] = (char)(0xC0 | c >> 6); t[1] = (char)(0x80 | (c & 63)); m = 2; }
+    else if (c < 0x10000) { t[0] = (char)(0xE0 | c >> 12); t[1] = (char)(0x80 | (c >> 6 & 63)); t[2] = (char)(0x80 | (c & 63)); m = 3; }
+    else { t[0] = (char)(0xF0 | c >> 18); t[1] = (char)(0x80 | (c >> 12 & 63)); t[2] = (char)(0x80 | (c >> 6 & 63)); t[3] = (char)(0x80 | (c & 63)); m = 4; }
+    if (*k + (size_t)m >= n) return;
+    memcpy(o + *k, t, (size_t)m); *k += (size_t)m;
+}
+static void tg_trim(char *o) {
+    size_t l = strlen(o);
+    while (l && o[l - 1] == ' ') o[--l] = 0;
+    size_t s = 0; while (o[s] == ' ') s++;
+    if (s) memmove(o, o + s, strlen(o + s) + 1);
+}
+static void tg_text(const uint8_t *p, size_t len, char *o, size_t n) {   /* ID3 text frame body -> UTF-8 */
+    size_t k = 0; o[0] = 0;
+    if (!len || n < 2) return;
+    uint8_t enc = p[0]; p++; len--;
+    if (enc == 1 || enc == 2) {
+        int be = enc == 2;
+        if (len >= 2 && p[0] == 0xFF && p[1] == 0xFE) { be = 0; p += 2; len -= 2; }
+        else if (len >= 2 && p[0] == 0xFE && p[1] == 0xFF) { be = 1; p += 2; len -= 2; }
+        for (size_t i = 0; i + 1 < len; i += 2) {
+            uint32_t c = be ? (uint32_t)(p[i] << 8 | p[i + 1]) : (uint32_t)(p[i + 1] << 8 | p[i]);
+            if (!c) break;
+            if (c >= 0xD800 && c < 0xDC00 && i + 3 < len) {
+                uint32_t d = be ? (uint32_t)(p[i + 2] << 8 | p[i + 3]) : (uint32_t)(p[i + 3] << 8 | p[i + 2]);
+                if (d >= 0xDC00 && d < 0xE000) { c = 0x10000 + ((c - 0xD800) << 10) + (d - 0xDC00); i += 2; }
+            }
+            tg_put(o, n, &k, c);
+        }
+    } else if (enc == 3) {
+        for (size_t i = 0; i < len && p[i] && k + 1 < n; i++) o[k++] = p[i] < 0x20 ? ' ' : (char)p[i];
+    } else {
+        for (size_t i = 0; i < len && p[i]; i++) tg_put(o, n, &k, p[i]);
+    }
+    o[k] = 0; tg_trim(o);
+}
+static uint32_t tg_ss(const uint8_t *b) { return (uint32_t)(b[0] & 0x7F) << 21 | (uint32_t)(b[1] & 0x7F) << 14 | (uint32_t)(b[2] & 0x7F) << 7 | (b[3] & 0x7F); }
+static void tg_id3(FILE *f, char *ti, char *ar, size_t n) {
+    uint8_t h[10];
+    if (fread(h, 1, 10, f) == 10 && !memcmp(h, "ID3", 3) && h[3] >= 2 && h[3] <= 4) {
+        uint32_t sz = tg_ss(h + 6);
+        if (sz > 4u << 20) sz = 4u << 20;
+        uint8_t *t = malloc(sz ? sz : 1);
+        if (t && fread(t, 1, sz, f) == sz) {
+            int v = h[3]; size_t at = 0;
+            if ((h[5] & 0x80) && v < 4) {                      /* tag-wide unsynchronisation (2.2 / 2.3): undo FF 00 */
+                size_t w = 0;
+                for (size_t i = 0; i < sz; i++) { t[w++] = t[i]; if (t[i] == 0xFF && i + 1 < sz && !t[i + 1]) i++; }
+                sz = (uint32_t)w;
+            }
+            if ((h[5] & 0x40) && v >= 3 && sz >= 4)            /* extended header */
+                at = v == 4 ? tg_ss(t) : 4 + ((uint32_t)t[0] << 24 | (uint32_t)t[1] << 16 | (uint32_t)t[2] << 8 | t[3]);
+            size_t hl = v == 2 ? 6 : 10;
+            while (at + hl <= sz && t[at]) {
+                const uint8_t *fr = t + at; uint32_t fl;
+                if (v == 2) fl = (uint32_t)fr[3] << 16 | (uint32_t)fr[4] << 8 | fr[5];
+                else if (v == 4) fl = tg_ss(fr + 4);
+                else fl = (uint32_t)fr[4] << 24 | (uint32_t)fr[5] << 16 | (uint32_t)fr[6] << 8 | fr[7];
+                if (fl > sz - at - hl) break;
+                int skip = v >= 3 && (v == 4 ? (fr[9] & 0x0E) : (fr[9] & 0xC0));   /* compressed / encrypted / unsync frame */
+                if (!skip) {
+                    if (!memcmp(fr, v == 2 ? "TT2" : "TIT2", v == 2 ? 3 : 4)) tg_text(fr + hl, fl, ti, n);
+                    else if (!memcmp(fr, v == 2 ? "TP1" : "TPE1", v == 2 ? 3 : 4)) tg_text(fr + hl, fl, ar, n);
+                }
+                at += hl + fl;
+            }
+        }
+        free(t);
+    }
+    if (ti[0]) return;
+    uint8_t v1[128];                                           /* ID3v1: the last 128 bytes */
+    if (!fseek(f, -128, SEEK_END) && fread(v1, 1, 128, f) == 128 && !memcmp(v1, "TAG", 3)) {
+        size_t k = 0;
+        for (int i = 3; i < 33 && v1[i]; i++) tg_put(ti, n, &k, v1[i]);
+        ti[k] = 0; tg_trim(ti);
+        if (!ar[0]) { k = 0; for (int i = 33; i < 63 && v1[i]; i++) tg_put(ar, n, &k, v1[i]); ar[k] = 0; tg_trim(ar); }
+    }
+}
+static int tg_key(const uint8_t *b, const char *k) {   /* case-insensitive prefix (no strncasecmp: PS5 libc imports) */
+    for (; *k; b++, k++) { uint8_t c = *b; if (c >= 'a' && c <= 'z') c -= 32; if (c != (uint8_t)*k) return 0; }
+    return 1;
+}
+static uint32_t tg_le(const uint8_t *b) { return b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24; }
+static void tg_flac(FILE *f, char *ti, char *ar, size_t n) {
+    uint8_t h[4];
+    if (fread(h, 1, 4, f) != 4 || memcmp(h, "fLaC", 4)) return;
+    for (int blocks = 0; blocks < 64 && fread(h, 1, 4, f) == 4; blocks++) {
+        uint32_t len = (uint32_t)h[1] << 16 | (uint32_t)h[2] << 8 | h[3];
+        if ((h[0] & 0x7F) == 4) {                              /* VORBIS_COMMENT */
+            uint8_t *b = len < (1u << 20) ? malloc(len ? len : 1) : NULL;
+            if (b && fread(b, 1, len, f) == len && len >= 8) {
+                uint64_t at = 4 + (uint64_t)tg_le(b);
+                if (at + 4 <= len) {
+                    uint32_t cnt = tg_le(b + at); at += 4;
+                    for (uint32_t i = 0; i < cnt && at + 4 <= len; i++) {
+                        uint32_t cl = tg_le(b + at); at += 4;
+                        if (cl > len - at) break;
+                        char *dst = NULL; uint32_t kl = 0;
+                        if (cl > 6 && tg_key(b + at, "TITLE=")) { dst = ti; kl = 6; }
+                        else if (cl > 7 && tg_key(b + at, "ARTIST=")) { dst = ar; kl = 7; }
+                        if (dst && !dst[0]) {
+                            size_t m = cl - kl < n - 1 ? cl - kl : n - 1;
+                            memcpy(dst, b + at + kl, m); dst[m] = 0;
+                            for (size_t j = 0; j < m; j++) if ((uint8_t)dst[j] < 0x20) dst[j] = ' ';
+                            tg_trim(dst);
+                        }
+                        at += cl;
+                    }
+                }
+            }
+            free(b);
+            return;
+        }
+        if (h[0] & 0x80) return;                               /* last metadata block */
+        if (fseek(f, (long)len, SEEK_CUR)) return;
+    }
+}
 static const char *title_of(const char *p, char *out, size_t n) {
+    if (g_use_tags) {
+        char ti[160] = "", ar[160] = "";
+        FILE *f = fopen(p, "rb");
+        if (f) {
+            const char *e = strrchr(p, '.');
+            if (e && !strcasecmp(e, ".flac")) tg_flac(f, ti, ar, sizeof ti);
+            else if (e && !strcasecmp(e, ".mp3")) tg_id3(f, ti, ar, sizeof ti);
+            fclose(f);
+        }
+        if (ti[0]) {
+            if (ar[0]) snprintf(out, n, "%s - %s", ar, ti); else snprintf(out, n, "%s", ti);
+            return out;
+        }
+    }
     const char *b = strrchr(p, '/');
     snprintf(out, n, "%s", b ? b + 1 : p);
     char *dot = strrchr(out, '.');

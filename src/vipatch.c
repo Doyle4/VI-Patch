@@ -48,7 +48,7 @@
 #include "patches.h"
 #endif
 
-#define VERSION   "1.9.1"
+#define VERSION   "1.9.2"
 #define DIR_      "/data/vi-patch"
 #define TITLE     "PPSA38500"
 #define LOCK_PORT 47991
@@ -1037,21 +1037,21 @@ static void fc_tick(void) {
    Settings in the cave's state S (runs/gyroaim/gyro.c struct S): +0x20 mode, sens_yaw, sens_pitch, dz, smooth,
    +0x4C local (0 = player space), +0xC0 tpoff, fpoff. Written every second (the game clears this bss once after start).
    VI-PATCH > Camera rows: Gyro Aim (on/off = the "Gyro aim" group, tog_tick), Third Person, First Person,
-   Sensitivity X (yaw) and Sensitivity Y (pitch), 1-30, 10 = 1.0 (saved in gyrorows.txt).
-   gyro.txt = invert_x / invert_y and the advanced values. */
+   Sensitivity X (yaw, row 14) and Sensitivity Y (pitch, row 18), 1-30, 10 = 1.0 (saved in gyrorows.txt; PR #151 by
+   FranLMSP, rows placed for 2.0). gyro.txt = invert_x / invert_y and the advanced values. */
 struct gyset { uint32_t mode; float sens_yaw, sens_pitch, dz, smooth; };
 static int g_gy_init;
 static float g_gy_sens = 1.0f, g_gy_pitch = 1.0f, g_gy_dz = 0.01f, g_gy_sm = 0.0f;
 static int g_gy_mode = 1, g_gy_ix, g_gy_iy;
-static uint32_t g_gyr[4] = { 1, 1, 10, 10 };        /* rows: third person, first person, sensitivity X, Y */
+static uint32_t g_gyr[6] = { 1, 1, 10, 10, 0, 0 }; /* rows: third / first person, sensitivity X, Y (PR #151), invert X, Y */
 static int g_gyr_last = -1;
 static void gy_write_default(void) {
     FILE *f = fopen(GYCFG, "w"); if (!f) return;
     fprintf(f, "# VI-Patch Gyro aim: VI-PATCH tab > Camera > Gyro Aim (hold L2 on foot and turn the controller to aim).\n"
-               "# The Camera rows (third / first person, sensitivity X / Y, invert) are used when they are there; these are the rest.\n"
+               "# The Camera rows (third / first person, sensitivity X / Y, invert X / Y) are used when they are there; these are the rest.\n"
                "# sensitivity = camera degrees per controller degree (only without the Sensitivity X / Y rows), 0.1 to 10.\n"
                "# pitch = extra factor for up/down on top of the Y row (1 = same as left/right).\n"
-               "# invert_x = 1: left/right the other way. invert_y = 1: up/down the other way.\n"
+               "# invert_x = 1: left/right the other way. invert_y = 1: up/down the other way (only until the Invert rows are switched).\n"
                "# deadzone = rad/s ignored (stops drift, 0.01). smoothing = rad/s below which small shakes are averaged (0 = off, try 0.05).\n"
                "# mode = 1 while L2 is held, 2 always on foot.\n"
                "sensitivity=1.0\npitch=1.0\ninvert_x=0\ninvert_y=0\ndeadzone=0.01\nsmoothing=0\nmode=1\n");
@@ -1064,7 +1064,7 @@ static void gy_read(void) {
     else {
         char b[160];
         while (fgets(b, sizeof b, f)) {
-            if (strstr(b, "roll=") || strstr(b, "accel=") || strstr(b, "steer")) v3 = 1;   /* stick-route test build file */
+            if (strstr(b, "roll=") || strstr(b, "accel=")) v3 = 1;   /* stick-route test build file */
             char *k = b; while (*k == ' ' || *k == '\t') k++;
             if (*k == '#' || !strchr(k, '=')) continue;
             float v = (float)atof(strchr(k, '=') + 1);
@@ -1082,43 +1082,50 @@ static void gy_read(void) {
     }
     g_gy_sens = sens; g_gy_pitch = sp; g_gy_dz = dz; g_gy_sm = sm; g_gy_mode = mode; g_gy_ix = inv_x; g_gy_iy = inv_y;
 }
+/* gyrorows.txt: tp fp sensX sensY invX invY. Older files: 3 values (one sensitivity for both axes) or 4 (no invert):
+   the invert rows then start from gyro.txt invert_x / invert_y. */
 static void gyrows_load(void) {
-    FILE *f = fopen(GYROWS, "r"); unsigned a[4];
+    FILE *f = fopen(GYROWS, "r"); unsigned a[6];
+    if (!g_gy_init) { gy_read(); g_gy_init = 1; }
+    g_gyr[4] = g_gy_ix != 0; g_gyr[5] = g_gy_iy != 0;
     if (f) {
-        int n = fscanf(f, "%u %u %u %u", &a[0], &a[1], &a[2], &a[3]);
-        if (n == 3 && a[2] >= 1 && a[2] <= 30) a[3] = a[2];   /* older file: one sensitivity for both axes */
+        int n = fscanf(f, "%u %u %u %u %u %u", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5]);
+        if (n == 3 && a[2] >= 1 && a[2] <= 30) a[3] = a[2];
+        if (n < 6) { a[4] = g_gyr[4]; a[5] = g_gyr[5]; }
         if (n >= 3 && a[2] >= 1 && a[2] <= 30 && a[3] >= 1 && a[3] <= 30)
-            for (int i = 0; i < 4; i++) g_gyr[i] = i >= 2 ? a[i] : a[i] != 0;
+            for (int i = 0; i < 6; i++) g_gyr[i] = (i == 2 || i == 3) ? a[i] : a[i] != 0;
         fclose(f);
     }
 }
 static void gyrows_save(void) {
     FILE *f = fopen(GYROWS, "w");
-    if (f) { fprintf(f, "%u %u %u %u\n", g_gyr[0], g_gyr[1], g_gyr[2], g_gyr[3]); fclose(f); }
+    if (f) { fprintf(f, "%u %u %u %u %u %u\n", g_gyr[0], g_gyr[1], g_gyr[2], g_gyr[3], g_gyr[4], g_gyr[5]); fclose(f); }
 }
-#define GYR_N 4
-static const uint32_t GYR_TITLE[GYR_N] = { OWNTOG_TITLE_12, OWNTOG_TITLE_13, OWNTOG_TITLE_14, OWNTOG_TITLE_18 };
-static const uint32_t GYR_VAL[GYR_N] = { OWNTOG_VAL_12, OWNTOG_VAL_13, OWNTOG_VAL_14, OWNTOG_VAL_18 };
-static const char *const GYR_KEY[GYR_N] = { "vip_gyro_tp", "vip_gyro_fp", "vip_gyro_sens_x", "vip_gyro_sens_y" };
-static const char *const GYR_NAME[GYR_N] = { "Gyro third person", "Gyro first person", "Gyro sensitivity X", "Gyro sensitivity Y" };
-/* the 4 setting rows: first sight this launch = saved values into the rows, then follow them. 1 = rows in use */
+#define GYR_N 6
+#define GYR_SLIDER(i) ((i) == 2 || (i) == 3)
+static const uint32_t GYR_TITLE[GYR_N] = { OWNTOG_TITLE_12, OWNTOG_TITLE_13, OWNTOG_TITLE_14, OWNTOG_TITLE_18, OWNTOG_TITLE_19, OWNTOG_TITLE_20 };
+static const uint32_t GYR_VAL[GYR_N] = { OWNTOG_VAL_12, OWNTOG_VAL_13, OWNTOG_VAL_14, OWNTOG_VAL_18, OWNTOG_VAL_19, OWNTOG_VAL_20 };
+static const char *const GYR_KEY[GYR_N] = { "vip_gyro_tp", "vip_gyro_fp", "vip_gyro_sens", "vip_gyro_sens_y", "vip_gyro_inv_x", "vip_gyro_inv_y" };
+static const char *const GYR_NAME[GYR_N] = { "Gyro third person", "Gyro first person", "Gyro sensitivity X", "Gyro sensitivity Y",
+                                             "Gyro invert X", "Gyro invert Y" };
+/* the 6 setting rows: first sight this launch = saved values into the rows, then follow them. 1 = rows in use */
 static int gyrows_tick(void) {
     for (int i = 0; i < GYR_N; i++) if (!row_here(GYR_TITLE[i], joaat_l(GYR_KEY[i]))) { g_gyr_last = -1; return 0; }
     if (g_gyr_last < 0) {
         gyrows_load();
         for (int i = 0; i < GYR_N; i++) {
-            if (i >= 2) phys_rw(g_base + GYR_VAL[i], &g_gyr[i], 4, 1);
+            if (GYR_SLIDER(i)) phys_rw(g_base + GYR_VAL[i], &g_gyr[i], 4, 1);
             else { uint8_t b = (uint8_t)g_gyr[i]; phys_rw(g_base + GYR_VAL[i], &b, 1, 1); }
         }
         g_gyr_last = 1;
-        lg("Gyro aim rows: restored third person %u, first person %u, sensitivity X %u, Y %u",
-           g_gyr[0], g_gyr[1], g_gyr[2], g_gyr[3]);
+        lg("Gyro aim rows: restored third person %u, first person %u, sensitivity X %u, Y %u, invert X %u, Y %u",
+           g_gyr[0], g_gyr[1], g_gyr[2], g_gyr[3], g_gyr[4], g_gyr[5]);
         return 1;
     }
     int changed = -1;
     for (int i = 0; i < GYR_N; i++) {
         uint32_t v = 0;
-        if (i >= 2) {
+        if (GYR_SLIDER(i)) {
             if (phys_rw(g_base + GYR_VAL[i], &v, 4, 0)) return 1;
             if (v == 0) { g_gyr_last = -1; return 1; }   /* the menu never gives 0: an empty row (new game) = restore, never save */
             if (v > 30) { v = 30; phys_rw(g_base + GYR_VAL[i], &v, 4, 1); }
@@ -1127,8 +1134,7 @@ static int gyrows_tick(void) {
     }
     if (changed >= 0) {
         gyrows_save();
-        if (changed >= 2) notify("Gyro sensitivity %c %u.%u", changed == 2 ? 'X' : 'Y',
-                                 g_gyr[changed] / 10, g_gyr[changed] % 10);
+        if (GYR_SLIDER(changed)) notify("Gyro sensitivity %c %u.%u", changed == 2 ? 'X' : 'Y', g_gyr[changed] / 10, g_gyr[changed] % 10);
         else notify("%s %s", GYR_NAME[changed], g_gyr[changed] ? "on" : "off");
         lg("Gyro aim rows: %s -> %u", GYR_NAME[changed], g_gyr[changed]);
     }
@@ -1150,9 +1156,8 @@ static void gy_tick(void) {
     }
     if (!g_gy_init) { gy_read(); g_gy_init = 1; }
     float syaw = rows ? (float)g_gyr[2] * 0.1f : g_gy_sens;      /* X row (yaw) */
-    float spitch = rows ? (float)g_gyr[3] * 0.1f : g_gy_sens;    /* Y row (pitch) */
-    spitch *= g_gy_pitch;                                        /* gyro.txt extra up/down factor */
-    int ix = g_gy_ix, iy = g_gy_iy;                     /* invert: gyro.txt */
+    float spitch = (rows ? (float)g_gyr[3] * 0.1f : g_gy_sens) * g_gy_pitch;   /* Y row (pitch) x gyro.txt pitch */
+    int ix = rows ? (int)g_gyr[4] : g_gy_ix, iy = rows ? (int)g_gyr[5] : g_gy_iy;   /* invert: the rows (start from gyro.txt) */
     struct gyset w = { (uint32_t)g_gy_mode, ix ? -syaw : syaw, iy ? -spitch : spitch, g_gy_dz, g_gy_sm };
     uint32_t local = 0, off[2] = { rows ? !g_gyr[0] : 0u, rows ? !g_gyr[1] : 0u };
     struct gyset cur; uint32_t coff[2];
@@ -1225,7 +1230,7 @@ static int g_rv_last = -1;
 static uint32_t radvol_saved(void) {
     FILE *m = fopen(RADVOL_FILE, "r"); int s = (int)RADVOL_DEF;
     if (m) { if (fscanf(m, "%d", &s) != 1) s = (int)RADVOL_DEF; fclose(m); }
-    return s < 0 || s > 10 ? RADVOL_DEF : (uint32_t)s;
+    return s < 1 || s > 10 ? RADVOL_DEF : (uint32_t)s;     /* 0 is never restored (user 2026-12-03: it went silent by itself) */
 }
 static void radvol_save(uint32_t v) { FILE *m = fopen(RADVOL_FILE, "w"); if (m) { fprintf(m, "%u\n", v); fclose(m); } }
 static void radio_txt_volume(int pct) {      /* volume= line of the player's radio.txt (other lines kept as they are) */
@@ -1290,6 +1295,14 @@ static void radvol_tick(void) {
     if (phys_rw(g_base + OWNTOG_VAL_10, &v, 4, 0)) return;
     if (v > 10) { v = 10; phys_rw(g_base + OWNTOG_VAL_10, &v, 4, 1); }
     if ((int)v == g_rv_last) return;
+    /* guard (user 2026-12-03): a button press moves the row by 1. A jump (e.g. 7 -> 0, the game resetting the row) or 0 is
+       not the player's choice: put the last value back. Lowest real value is 1 (10 %). */
+    if (v == 0 || (int)v - g_rv_last > 1 || g_rv_last - (int)v > 1) {
+        uint32_t keep = (uint32_t)g_rv_last;
+        phys_rw(g_base + OWNTOG_VAL_10, &keep, 4, 1);
+        lg("Radio Volume row: ignored %u (was %d: %s), kept %u", v, g_rv_last, v == 0 ? "0 not allowed" : "jump, not one step", keep);
+        return;
+    }
     g_rv_last = (int)v; radvol_save(v); radio_txt_volume((int)v * 10);
     char c[16]; snprintf(c, sizeof c, "vol %u", v * 10);
     int run = player_running();
@@ -1499,16 +1512,30 @@ static void rc_pad(void) {
     int was_nx = (g_pad_last & 0x2200) == 0x2200, was_pv = (g_pad_last & 0x8200) == 0x8200;
     if (nx && !was_nx) { player_cmd("next"); lg("Radio: L3 + Right: next song"); }
     if (pv && !was_pv) { player_cmd("prev"); lg("Radio: L3 + Left: previous song"); }
-    /* R2 0x2 / L2 0x1 (console-measured: held words 0x8002 / 0x8001 with the wheel open). A press counts only when ONE
-       trigger stays held for 2 polls (100 ms) - analog triggers flicker, which gave prev + next pairs - and then 400 ms
-       pass before the next skip. */
-    static uint32_t trig; static int trig_n; static int64_t trig_lock;
-    uint32_t t = h & 3;
-    if (t == 1 || t == 2) { if (t == trig) trig_n++; else { trig = t; trig_n = 1; } } else { trig = 0; trig_n = 0; }
-    if (trig_n == 2 && now_ms() >= trig_lock && wheel_on_custom()) {
-        int r2 = t == 2;
+    /* R2 0x2 / L2 0x1 (console-measured: held words 0x8002 / 0x8001 with the wheel open).
+       Issue #146 (R2 needed 2-3 presses): wheel_on_custom() measures the game clock rate over the time since its last
+       call, and it was only called on a press -> the first press averaged over normal-speed gameplay (rate ~1 = "wheel not
+       open") and was dropped; the next press 250 ms later worked. Now it runs every poll (rate always fresh) and a press
+       counts if the wheel was open on Custom within the last 300 ms. A press = one trigger held 2 polls OR a quick tap
+       (one trigger for 1 poll, then released). After a skip both triggers must be up for 150 ms (analog flicker gave
+       prev + next pairs), plus 400 ms between skips. */
+    static uint32_t trig; static int trig_n, trig_done; static int64_t trig_lock, trig_up, wheel_seen;
+    int64_t now = now_ms();
+    if (wheel_on_custom()) wheel_seen = now;
+    uint32_t t = h & 3; int fire = 0; uint32_t which = 0;
+    if (t == 1 || t == 2) {
+        if (t == trig) trig_n++; else { trig = t; trig_n = 1; }
+        trig_up = 0;
+        if (trig_n == 2 && !trig_done) { fire = 1; which = t; }
+    } else {
+        if (!t && trig && trig_n == 1 && !trig_done) { fire = 1; which = trig; }   /* quick tap, already released */
+        if (!t) { if (!trig_up) trig_up = now; if (now - trig_up >= 150) trig_done = 0; } else trig_up = 0;
+        trig = 0; trig_n = 0;
+    }
+    if (fire && now >= trig_lock && wheel_seen && now - wheel_seen <= 300) {
+        int r2 = which == 2;
         player_cmd(r2 ? "next" : "prev");
-        trig_lock = now_ms() + 400;
+        trig_lock = now + 400; trig_done = 1;
         lg("Radio: wheel open on Custom: %s: %s song", r2 ? "R2" : "L2", r2 ? "next" : "previous");
     }
     g_pad_last = h;
@@ -1621,8 +1648,12 @@ static void ri_install(void) {
 #define RI_BLANK    0xE802400u     /* own memory block (was 0x8F6AFE0) */
 #define RI_BLANK_ST 0xE7C6E78u
 #define NOTRACK_SITE 0x1B482B0u
-static const uint8_t RI_BLANK_CODE[20] = { 0x48, 0x8b, 0x05, 0x71, 0x4a, 0xfc, 0xff, 0x48, 0x39, 0xc7, 0x75, 0x03, 0x31, 0xc0, 0xc3,
-                                           0xe9, 0x5c, 0xfd, 0xff, 0xff };
+/* v2 (37 B, runs/radiomulti/blank2/blank2.asm): also NULL for the live label hop station (own RI_BLANK_HOP, 0 = none), so
+   the hop never shows that station's own song title under Custom (flicker, console 2026-12-03) */
+#define RI_BLANK_HOP 0xE802438u
+static const uint8_t RI_BLANK_CODE[37] = { 0x48, 0x8b, 0x05, 0x71, 0x4a, 0xfc, 0xff, 0x48, 0x39, 0xc7, 0x74, 0x11, 0x48, 0x8b, 0x05,
+                                           0x25, 0x00, 0x00, 0x00, 0x48, 0x85, 0xc0, 0x74, 0x08, 0x48, 0x39, 0xc7, 0x75, 0x03, 0x31,
+                                           0xc0, 0xc3, 0xe9, 0x4b, 0xfd, 0xff, 0xff };
 static const uint8_t NOTRACK_JMP[7] = { 0xe9, 0xbb, 0x9e, 0xcb, 0x0c, 0x90, 0x90 };   /* Custom radio group: site -> notrack cave 0xE802170 */
 static const uint8_t RI_BLANK_JMP[7] = { 0xe9, 0x4b, 0xa1, 0xcb, 0x0c, 0x90, 0x90 };  /* site -> RI_BLANK */
 static int g_ri_blank;                        /* 0 not yet, 1 in, -1 off */
@@ -1632,7 +1663,7 @@ static void ri_song(void) {
     if (!phys_rw(g_base + RI_BLANK_ST, &cur, 8, 0) && cur != g_ri_st) phys_rw(g_base + RI_BLANK_ST, &g_ri_st, 8, 1);   /* also after the bss clear */
     if (g_ri_blank) return;
     g_ri_blank = -1;
-    uint8_t site[7], c[20];
+    uint8_t site[7], c[sizeof RI_BLANK_CODE];
     if (phys_rw(g_base + NOTRACK_SITE, site, 7, 0)) return;
     if (!memcmp(site, RI_BLANK_JMP, 7)) { g_ri_blank = 1; return; }
     if (memcmp(site, NOTRACK_JMP, 7)) { lg("Radio inject: track site is not the Custom radio jump: song line not blanked"); return; }
@@ -1661,6 +1692,7 @@ static void ri_song(void) {
 #define RI_LBL_N   0x80u
 #define RI_LBL_OBJ 0x80616726D10ull
 static uint64_t g_lbl_obj, g_lbl_orig; static char g_lbl_last[RI_LBL_N]; static int g_lbl_pre, g_lbl_on;
+static int g_lv_req; static int64_t g_lv_req_t; static char g_lv_prev[RI_LBL_N];   /* live label: the text changed (lv_tick) */
 static void ri_label(void) {
     if (g_rc_cap == 1 && !g_lbl_pre) {             /* first view: fill the capture slot ourselves (lowbit) */
         uint32_t hits = 0; uint64_t vt = 0, str = 0; char tail[20] = {0};
@@ -1697,7 +1729,256 @@ static void ri_label(void) {
     uint64_t buf = str == a ? b : a;
     if (phys_rw(buf, t, strlen(t) + 1, 1) || rc_wr(obj + 8, &buf, 8)) { lg("Radio inject: wheel label write failed"); return; }
     strcpy(g_lbl_last, t);
+    if (mine) phys_rw(str, t, strlen(t) + 1, 1);      /* the old buffer too: a view still holding the old pointer shows the
+                                                          new song, not the previous one (flicker, console 2026-12-03) */
     lg("Radio inject: wheel label \"%s\"", t);
+    if (g_lv_prev[0] && strcmp(t, g_lv_prev)) { g_lv_req = 1; g_lv_req_t = now_ms(); }   /* a new text (not a rewrite): live label */
+    snprintf(g_lv_prev, sizeof g_lv_prev, "%s", t);
+}
+/* Station bitmap (own block RI_BM, ri.c v2): every station sound id marked here gets our music in the inject cave, besides
+   RS.target. Used by the live label hop (the neighbour plays our song during the hop = no blip of its own music) and by
+   the folder stations. A local copy; written whole when it changes and checked again every second (the own block is
+   new at every game start). */
+#define RI_BM 0xE802C00u
+static uint8_t g_rbm[128]; static int g_rbm_dirty = 1; static int64_t g_rbm_chk;
+static void rbm_set(uint32_t id, int on) {
+    if (id >= 1024) return;
+    uint8_t b = g_rbm[id >> 3], m = (uint8_t)(1u << (id & 7)), nb = on ? (uint8_t)(b | m) : (uint8_t)(b & ~m);
+    if (nb != b) { g_rbm[id >> 3] = nb; g_rbm_dirty = 1; }
+}
+static void rbm_sync(void) {
+    int64_t now = now_ms();
+    if (!g_rbm_dirty && now - g_rbm_chk < 1000) return;
+    g_rbm_chk = now;
+    uint8_t cur[128];
+    if (!g_rbm_dirty && !phys_rw(g_base + RI_BM, cur, sizeof cur, 0) && !memcmp(cur, g_rbm, sizeof cur)) return;
+    if (!phys_rw(g_base + RI_BM, g_rbm, sizeof g_rbm, 1)) g_rbm_dirty = 0;
+}
+static uint32_t g_lv_mute = 0xFFFF; static int64_t g_lv_mute_end; static int g_lv_blankhop;   /* the hop station's sound id while it plays our song */
+static void lv_mute(uint64_t st) {
+    uint16_t id = 0xFFFF;
+    if (g_lv_mute != 0xFFFF) { rbm_set(g_lv_mute, 0); g_lv_mute = 0xFFFF; }
+    if (st && !rc_rd(st + 8, &id, 2) && id != 0xFFFF && id != (uint16_t)g_ri_target) { g_lv_mute = id; rbm_set(id, 1); }
+    if (g_ri_blank == 1 && st && !phys_rw(g_base + RI_BLANK_HOP, &st, 8, 1)) g_lv_blankhop = 1;   /* no song line for it while the hop runs */
+    g_lv_mute_end = 0;
+    rbm_sync();
+    lg("Radio live label: hop station sound id %u plays our song", g_lv_mute);
+}
+static void lv_unmute_tick(void) {      /* 1.5 s after the hop ended; at once when the player is on that station by choice */
+    if (g_lv_mute == 0xFFFF) {
+        if (g_lv_blankhop) { uint64_t z = 0; if (!phys_rw(g_base + RI_BLANK_HOP, &z, 8, 1)) g_lv_blankhop = 0; }
+        return;
+    }
+    int64_t now = now_ms();
+    if (!g_lv_mute_end) g_lv_mute_end = now + 1500;
+    uint64_t ro = 0, c = 0; uint16_t id = 0xFFFF;
+    if (!rc_rd(g_base + 0xDCEC6C0u, &ro, 8) && ro && !rc_rd(ro + 0xF68, &c, 8) && c && !rc_rd(c + 8, &id, 2) && id == g_lv_mute) g_lv_mute_end = now;
+    if (now < g_lv_mute_end) return;
+    rbm_set(g_lv_mute, 0); g_lv_mute = 0xFFFF; rbm_sync();
+    if (g_lv_blankhop) { uint64_t z = 0; if (!phys_rw(g_base + RI_BLANK_HOP, &z, 8, 1)) g_lv_blankhop = 0; }   /* its song line back */
+    lg("Radio live label: hop station back to its own music");
+}
+/* Live label (RADIO-INJECT.md sec. 8). Method from lowbit's viradio (PR #122, label.c label_refresh, reused with the
+   user's permission): the wheel builds a station's label only on a selection change, which it queues as a script event
+   for listener 0x2C790E9C in the queued-script-event manager [RVA 0xE7688E0] (+0x10 lock, +0x30 bucket count low 28 bits,
+   +0x38 buckets of 0x210 B: 16 control bytes + 16 entries {u64 key, u32 cap, u32 count, u32 head, u32 pad, u64 ring of
+   24-B events}; dispatcher 0x524FD30 pops ring[head], head = (head + 1) % cap, count-- under the lock [seen]). Event
+   {u32 0x984750E7, u32 index in radio +0x40, u64 list 0x0D2342B225F3C684, u32 0, u32 7}. The script ignores a selection
+   of the index it already has, so: select the neighbour, then Custom again (~0.25 s; the neighbour is heard that long).
+   Safer than the PR (lowbit's note: a player move during the hop could leave the wheel one selection behind):
+   - starts only with the wheel open on Custom for 400 ms, the queue empty with its head unchanged for 400 ms (no wheel
+     move), the pad held word unchanged 300 ms, L2 / R2 released, right stick centred (pad +0x40 / +0x44), and the
+     wheel's OWN last event (ring[head - 1]) = radio list + Custom's index (= the highlight is on Custom);
+   - each write: queue re-read (count 0, same head / cap / ring), slot written, re-read (still count 0) before count = 1,
+     then our event checked in its slot; any difference = the wheel pushed: our event is not used / theirs stands;
+   - Custom goes back in only when no event of the wheel's own came; a foreign event = the player moved: their choice
+     stands (the script follows it; our second event never comes after it). Neighbour event not served in 2 s = taken
+     back out of the queue (count 0 again), never left to fire later;
+   - verify: radio on the station of the wheel's last own event (W)? If not, ONE heal event for W, checked; still wrong =
+     off for this game;
+   - at most one hop per label text, 0.7 s apart; 2 failures = off for this game. Any read failing = nothing written.
+   v2: the hop station plays OUR song while the hop runs (station bitmap, ri.c v2) and shows no song line (blank2.asm), so
+   nothing of that station is heard or seen. Both events go in one write. On by default; radio.txt live_label=0 = off. */
+#define LV_EVENTS 0xE7688E0u
+#define LV_LISTEN 0x2C790E9Cull
+#define LV_SELECT 0x984750E7u
+#define LV_LIST   0x25F3C684u                    /* low half of the event's list value; the high half changes per launch (console 2026-12-03: 0x282C0DFC / lowbit 0x0D2342B2) */
+#define LV_PAD_RX 0xE063670u                      /* pad 0 +0x40 RX, +0x44 RY floats (GYRO-SYSTEM.md; right stick verified) */
+typedef struct { uint64_t key; uint32_t cap, count, head, pad; uint64_t ring; } lv_q;
+typedef struct { uint32_t id, index; uint64_t list; uint32_t zero, arg; } lv_ev;
+static int g_lv_cfg = -1, g_lv_off;              /* radio.txt live_label (read once per game); 1 = off for this game */
+static struct {
+    int stage, fails, heal; int64_t t, open_t, pad_t, q_t, last_hop;
+    uint32_t pad_last, q_head, q_cap, head0, idx, other;
+    uint64_t entry, ring, neighbour, list; char done_for[RI_LBL_N];   /* list = the wheel's own value, copied */
+} g_lv;
+static void lv_reset(void) { memset(&g_lv, 0, sizeof g_lv); g_lv_cfg = -1; g_lv_off = 0; g_lv_req = 0; g_lv_prev[0] = 0; }
+static int lv_cfg(void) {
+    if (g_lv_cfg >= 0) return g_lv_cfg;
+    g_lv_cfg = 0;
+    FILE *f = fopen(RADIO_DIR "/radio.txt", "r"); char l[128];
+    g_lv_cfg = 1;
+    if (f) { while (fgets(l, sizeof l, f)) if (!strncmp(l, "live_label=", 11)) g_lv_cfg = atoi(l + 11) != 0; fclose(f); }
+    lg("Radio live label: %s (radio.txt live_label=%d)", g_lv_cfg ? "on" : "off", g_lv_cfg);
+    return g_lv_cfg;
+}
+/* the label listener's queue entry; 0 = not found / not sane */
+static uint64_t lv_queue(lv_q *q) {
+    uint64_t mgr = 0, tab = 0; uint32_t n = 0;
+    if (rc_rd(g_base + LV_EVENTS, &mgr, 8) || !mgr || rc_rd(mgr + 0x38, &tab, 8) || !tab || rc_rd(mgr + 0x30, &n, 4)) return 0;
+    n &= 0xFFFFFFF;
+    for (uint32_t b = 0; b < n && b < 64; b++) {
+        uint8_t bk[0x210];
+        if (rc_rd(tab + b * 0x210ull, bk, sizeof bk)) return 0;
+        for (int s = 0; s < 16; s++) {
+            memcpy(q, bk + 0x10 + s * 0x20, sizeof *q);
+            if (bk[s] < 0x80 && q->key == LV_LISTEN)
+                return q->cap && q->cap <= 64 && q->ring && q->head < q->cap && q->count <= q->cap ? tab + b * 0x210ull + 0x10 + s * 0x20ull : 0;
+        }
+    }
+    return 0;
+}
+/* the wheel's station list; Custom's index or -1 */
+static int lv_stations(uint64_t *st, uint32_t *wheel) {
+    uint64_t ro = 0; *wheel = 0;
+    if (rc_rd(g_base + 0xDCEC6C0u, &ro, 8) || !ro || rc_rd(ro + 0x964, wheel, 4) || *wheel < 2 || *wheel > 64 ||
+        rc_rd(ro + 0x40, st, *wheel * 8ull)) { *wheel = 0; return -1; }
+    for (uint32_t i = 0; i < *wheel; i++) if (st[i] == g_ri_st) return (int)i;
+    return -1;
+}
+static uint64_t lv_cur(void) { uint64_t ro = 0, c = 0; if (rc_rd(g_base + 0xDCEC6C0u, &ro, 8) || !ro || rc_rd(ro + 0xF68, &c, 8)) return 0; return c; }
+/* one event into the EMPTY queue at head: 0 = ours is in (pending or taken), -1 = nothing done, -2 = the wheel pushed too */
+static int lv_put(uint32_t index, uint32_t head, uint32_t cap) {
+    lv_q q; uint64_t e = lv_queue(&q);
+    if (!e || e != g_lv.entry || q.count || q.head != head || q.cap != cap || q.ring != g_lv.ring) return -1;
+    lv_ev ev = { LV_SELECT, index, g_lv.list, 0, 7 }, chk; uint32_t one = 1;
+    uint64_t slot = q.ring + (uint64_t)head * sizeof ev;
+    if (rc_wr(slot, &ev, sizeof ev)) return -1;                   /* slot first: the dispatcher reads it only once count = 1 */
+    if (lv_queue(&q) != e || q.count || q.head != head) return -1;   /* the wheel pushed meanwhile: count left alone */
+    if (rc_wr(e + 12, &one, 4) == -1) return -1;                  /* -2 = read back differs (taken already): checked below */
+    if (lv_queue(&q) != e || rc_rd(slot, &chk, sizeof chk) || memcmp(&chk, &ev, sizeof ev)) return -2;
+    if (!((q.count == 1 && q.head == head) || (!q.count && q.head == (head + 1) % cap))) return -2;
+    return 0;
+}
+/* v3 (flicker, console 2026-12-03): BOTH events (neighbour, then Custom) into the EMPTY queue in one write, count = 2, so
+   the script serves them back to back and the neighbour's label is on screen for a frame at most (v2 waited ~120 ms
+   for the retune between them = the visible flicker). Same checks as lv_put. 0 = in, -1 = nothing done, -2 = check it */
+static int lv_put2(uint32_t first, uint32_t second, uint32_t head, uint32_t cap) {
+    lv_q q; uint64_t e = lv_queue(&q);
+    if (!e || e != g_lv.entry || q.count || q.head != head || q.cap != cap || q.ring != g_lv.ring || cap < 2) {   /* was cap < 4: never passed (console 2026-12-03) */
+        lg("Radio live label: no write: entry %d count %u head %u/%u cap %u/%u ring %d", e == g_lv.entry, q.count, q.head, head, q.cap, cap, q.ring == g_lv.ring);
+        return -1;
+    }
+    lv_ev ev[2] = { { LV_SELECT, first, g_lv.list, 0, 7 }, { LV_SELECT, second, g_lv.list, 0, 7 } }, chk; uint32_t two = 2;
+    uint64_t s0 = q.ring + (uint64_t)head * sizeof ev[0], s1 = q.ring + (uint64_t)((head + 1) % cap) * sizeof ev[0];
+    int w0 = rc_wr(s0, &ev[0], sizeof ev[0]), w1 = w0 ? 0 : rc_wr(s1, &ev[1], sizeof ev[1]);
+    if (w0 || w1) { lg("Radio live label: no write: slot write rc %d / %d (cap %u)", w0, w1, cap); return -1; }   /* slots first, count last */
+    if (lv_queue(&q) != e || q.count || q.head != head) { lg("Radio live label: no write: the wheel pushed (count %u head %u)", q.count, q.head); return -1; }
+    if (rc_wr(e + 12, &two, 4) == -1) return -1;
+    if (lv_queue(&q) != e || rc_rd(s1, &chk, sizeof chk) || memcmp(&chk, &ev[1], sizeof chk)) return -2;
+    return 0;
+}
+/* our pending event out again (count 1 -> 0) while it is still the only one, unserved; 0 = taken out */
+static int lv_retract(uint32_t head) {
+    lv_q q; lv_ev chk; uint32_t zero = 0;
+    if (lv_queue(&q) != g_lv.entry || q.count != 1 || q.head != head ||
+        rc_rd(q.ring + (uint64_t)head * sizeof chk, &chk, sizeof chk) || chk.id != LV_SELECT || chk.index != g_lv.other) return -1;
+    kernel_proc_copyin(g_pid, &zero, (intptr_t)(g_lv.entry + 12), 4);
+    return lv_queue(&q) == g_lv.entry && !q.count && q.head == head ? 0 : -1;
+}
+static int lv_input_idle(int64_t now) {
+    uint32_t h = 0; float rs[2] = {0};
+    if (rc_rd(g_base + PAD0_HELD, &h, 4) || rc_rd(g_base + LV_PAD_RX, rs, 8)) { g_lv.pad_t = now; return 0; }
+    int stick = !(rs[0] > -0.25f && rs[0] < 0.25f && rs[1] > -0.25f && rs[1] < 0.25f);   /* NaN = busy too */
+    if (h != g_lv.pad_last || stick || (h & 3)) { g_lv.pad_last = h; g_lv.pad_t = now; }
+    return now - g_lv.pad_t >= 120;                 /* was 300 (slow, console 2026-12-03) */
+}
+static void lv_fail(const char *why) {
+    lg("Radio live label: %s", why);
+    g_lv.stage = 0;
+    if (++g_lv.fails >= 2 && !g_lv_off) { g_lv_off = 1; lg("Radio live label: off for this game (2 failures)"); }
+}
+static void lv_to_verify(int64_t now, const char *why) { if (why) lg("Radio live label: %s", why); g_lv.stage = 3; g_lv.t = now; }
+/* every 50 ms (game loop), Custom by radio inject only */
+static void lv_tick(void) {
+    if (!g_game || g_rc_state != 2 || g_ri != 1 || !g_ri_st) { g_lv_req = 0; g_lv.stage = 0; return; }
+    rbm_sync();
+    if (!g_lv.stage) lv_unmute_tick();
+    if (g_lv_off || !lv_cfg()) { g_lv_req = 0; g_lv.stage = 0; return; }
+    int64_t now = now_ms();
+    int open = wheel_on_custom(), idle = lv_input_idle(now);
+    if (!open) g_lv.open_t = now;
+    lv_q q; uint64_t e = lv_queue(&q);
+    if (!e || q.count || q.head != g_lv.q_head || q.cap != g_lv.q_cap) { g_lv.q_t = now; if (e) { g_lv.q_head = q.head; g_lv.q_cap = q.cap; } }
+    uint64_t st[64]; uint32_t wheel = 0; lv_ev last;
+    if (g_lv.stage == 0) {
+        if (!g_lv_req) return;
+        if (now - g_lv_req_t > 5000 || (!open && now - g_lv_req_t > 600)) { g_lv_req = 0; return; }   /* not shown now: built fresh on the next view */
+        if (!open || now - g_lv.open_t < 150 || !idle || !e || now - g_lv.q_t < 150 || now - g_lv.last_hop < 700) return;   /* were 400 / 400 / 3000 ms */
+        if (!strcmp(g_lbl_last, g_lv.done_for)) { g_lv_req = 0; return; }
+        int idx = lv_stations(st, &wheel);
+        if (idx < 0 || rc_rd(q.ring + (uint64_t)((q.head + q.cap - 1) % q.cap) * sizeof last, &last, sizeof last)) { g_lv_req = 0; return; }
+        if (last.id != LV_SELECT || (uint32_t)last.list != LV_LIST || last.index != (uint32_t)idx) {
+            lg("Radio live label: wheel's last event %08x idx %u list %016llx is not Custom (%d): no hop",
+               last.id, last.index, (unsigned long long)last.list, idx);
+            g_lv_req = 0; return;
+        }
+        uint32_t other = (uint32_t)idx + 1 < wheel ? (uint32_t)idx + 1 : (uint32_t)idx - 1;
+        g_lv_req = 0;
+        if (!st[other]) return;
+        g_lv.list = last.list; g_lv.entry = e; g_lv.ring = q.ring; g_lv.head0 = q.head; g_lv.idx = (uint32_t)idx; g_lv.other = other; g_lv.neighbour = st[other];
+        g_lv.heal = 0; g_lv.last_hop = now; snprintf(g_lv.done_for, sizeof g_lv.done_for, "%s", g_lbl_last);
+        lv_mute(st[other]);                       /* before the event: the neighbour never plays its own song */
+        int r = lv_put2(other, (uint32_t)idx, q.head, q.cap);
+        if (r == -1) { lg("Radio live label: queue changed before the write: no hop"); g_lv_mute_end = now; return; }
+        if (r == -2) { lv_to_verify(now, "the wheel pushed during the write: checking it"); return; }
+        g_lv.stage = 2; g_lv.t = now;
+        lg("Radio live label: hop via station %u and back to Custom %u (one write)", other, (unsigned)idx);
+        return;
+    }
+    if (!e || e != g_lv.entry || q.ring != g_lv.ring || q.cap != g_lv.q_cap) { lv_fail("queue moved during the hop: stopped"); return; }
+    uint32_t cap = q.cap, h1 = (g_lv.head0 + 1) % cap, h2 = (g_lv.head0 + 2) % cap;
+    uint64_t cur = lv_cur();
+    if (g_lv.stage == 1) {                        /* ours (the neighbour) pending or taken, nothing else may have come */
+        int pend = q.count == 1 && q.head == g_lv.head0, taken = !q.count && q.head == h1;
+        if (!pend && !taken) { lv_to_verify(now, "the player moved the wheel during the hop: their choice stands"); return; }
+        if (pend) {
+            if (now - g_lv.t <= 2000) return;
+            if (!lv_retract(g_lv.head0)) lv_fail("the neighbour's event was not served in 2 s: taken back out");
+            else lv_to_verify(now, "the neighbour's event was not served in 2 s and could not be taken back");
+            return;
+        }
+        if (cur != g_lv.neighbour && now - g_lv.t < 1000) return;      /* wait for the retune (or 1 s) */
+        if (!idle && now - g_lv.t < 2000) return;                       /* a quiet moment for the second event */
+        if (lv_put(g_lv.idx, h1, cap)) { lv_to_verify(now, "the wheel moved before Custom went back: their choice stands"); return; }
+        g_lv.stage = 2; g_lv.t = now;
+        return;
+    }
+    if (g_lv.stage == 2) {                        /* ours (Custom) pending or taken */
+        int pend = (q.count == 2 && q.head == g_lv.head0) || (q.count == 1 && q.head == h1), taken = !q.count && q.head == h2;
+        if (!pend && !taken) { lv_to_verify(now, NULL); return; }       /* a wheel event after ours: checked */
+        if (pend) { if (now - g_lv.t > 2000) lv_to_verify(now, "Custom's event not served in 2 s (it stays, it selects Custom)"); return; }
+        if (cur == g_ri_st) { lg("Radio live label: label rebuilt (hop via %u, %lld ms)", g_lv.other, (long long)(now - g_lv.last_hop)); g_lv.stage = 0; g_lv.fails = 0; return; }
+        if (now - g_lv.t >= 1000) lv_to_verify(now, NULL);
+        return;
+    }
+    /* stage 3, verify: the wheel's highlight = its last event W (ring[head - 1]); the radio must be on station W */
+    if (q.count) { if (now - g_lv.t > 3000) lv_fail("verify: the queue stays busy"); return; }
+    if (now - g_lv.t < 300) return;
+    lv_stations(st, &wheel);
+    if (!wheel || rc_rd(q.ring + (uint64_t)((q.head + cap - 1) % cap) * sizeof last, &last, sizeof last)) { lv_fail("verify: read failed"); return; }
+    if (last.id != LV_SELECT || last.list != g_lv.list || last.index >= wheel) { lv_fail("verify: last event is not a radio selection (no heal)"); return; }
+    if (cur == st[last.index]) { lg("Radio live label: verified, radio on the wheel's selection %u", last.index); g_lv.stage = 0; return; }
+    if (now - g_lv.t < 1000) return;              /* a retune can take a moment */
+    if (g_lv.heal) {
+        g_lv_off = 1; g_lv.stage = 0;
+        lg("Radio live label: radio %llx is not on the wheel's selection %u after a heal: off for this game", (unsigned long long)cur, last.index);
+        return;
+    }
+    if (!idle) { if (now - g_lv.t > 4000) lv_fail("verify: no quiet moment for the heal"); return; }
+    g_lv.heal = 1; g_lv.t = now;
+    if (lv_put(last.index, q.head, cap)) { lv_fail("heal: queue changed"); return; }
+    lg("Radio live label: heal: event for the wheel's selection %u (radio was %llx)", last.index, (unsigned long long)cur);
 }
 /* Own wheel icon (RADIO-INJECT.md sec. 7; game facts from the user's notes + our dump decode, our own code). Custom's row
    uses the donor station's icon key (The Vault). That row's texture is swapped for ours; anything failing = The Vault stays.
@@ -2138,6 +2419,7 @@ static void game_loop(pid_t pid, uint64_t base, const struct pgroup *fovg) {
     g_pid = pid; g_base = base; g_game = 1; g_cave = 0; g_mem_t = g_mem_p = 0; g_own_last = 0xffffffffu; memset(g_tog_last, 0xff, sizeof g_tog_last); g_uw_last = -1; g_mb_on = -1; g_mb_saved = 0; g_hz_state = 0; g_hz_nre = 0; g_pad_state = 0; g_hz_arms = 0; g_rows_reset = 0; g_wx_last = 0; g_td_last = 0; g_sn_last = 0; g_fc_init = 0; g_gy_init = 0;
     g_gyr_last = -1; g_fpfov_last = -1; g_rv_last = -1;   /* new game: the rows start empty, put the saved values back */
     g_rc_state = 0; g_rc_stable = 0; g_rc_obj = 0; g_rc_play = 0; g_rc_cap = 0; g_ri = 0; g_ri_target = 0xFFFF; g_ri_st = 0; g_ri_blank = 0; g_lbl_obj = 0; g_lbl_orig = 0; g_lbl_last[0] = 0; g_lbl_pre = 0; g_lbl_on = 0; g_ic = 0; g_ic_tex = 0; g_ic_orig = 0; g_ic_slot = 0; g_ic_img = 0; g_ri_iconkey = 0;
+    lv_reset(); memset(g_rbm, 0, sizeof g_rbm); g_rbm_dirty = 1; g_lv_mute = 0xFFFF; g_lv_blankhop = 0;
     cf_reset();
     for (;;) {
         int64_t t0 = now_ms();
@@ -2156,6 +2438,8 @@ static void game_loop(pid_t pid, uint64_t base, const struct pgroup *fovg) {
             usleep((useconds_t)(wait < 50 ? wait : 50) * 1000);
             if (proc_cr3(g_pid) != g_cr3) { alive = 0; break; }   /* game gone: never walk its freed page tables */
             rc_pad();
+            if (g_game && g_rc_state == 2 && g_ri == 1) ri_label();   /* new song text within 50 ms (was 250 ms) */
+            lv_tick();
             ic_follow();
             if (now_ms() >= cf_at) { cf_at = now_ms() + 100; cf_tick(); }
             if (now_ms() >= fast_at) { fast_at = now_ms() + 250; rc_fast(); }

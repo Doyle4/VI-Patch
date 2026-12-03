@@ -47,12 +47,13 @@ bss    | 0xE7C5500 | 0xE7C5518   | Own block loader       |          | {u64 mmap
 bss    | 0xE7C6000 | 0xE7C6B00   | Custom radio           |          | clone station (0x670) + asset copy (+0x700, up to 0x400)
 bss    | 0xE7C6B00 | 0xE7C6C10   | Gyro aim XML           |          | gyro/xml build state (no constants: its link.ld asserts an empty .rodata)
 bss    | 0xE7C6CC0 | 0xE7C6F60   | Custom radio           |          | song text, labels A/B, inject state, icon, counters
-bss    | 0xE7C7020 | 0xE7C7088   | Unlock hidden settings |          |
+bss    | 0xE7C7020 | 0xE7C70F0   | Unlock hidden settings |          | row blocks 17-18 (No Camera Shake, Gyro Sensitivity Y)
 bss    | 0xE7C7180 | 0xE7C71C0   | Custom radio           |          | name capture result (ptr, hits, 0x30 copy)
 bss    | 0xE7C7200 | 0xE7C7210   | Unlock hidden settings |          |
-bss    | 0xE7C72C0 | 0xE7C7358   | Unlock hidden settings |          |
+bss    | 0xE7C72C0 | 0xE7C7370   | Unlock hidden settings |          | ROWTAB (21 rows + 0)
+bss    | 0xE7C7380 | 0xE7C7450   | Unlock hidden settings |          | row blocks 19-20 (Gyro Invert X / Y)
 bss    | 0xE7C7500 | 0xE7C7BE8   | Unlock hidden settings |          | row records
-bss    | 0xE7C7D00 | 0xE7C7D48   | Unlock hidden settings |          | own row values (OWNTOG_VAL_0..17)
+bss    | 0xE7C7D00 | 0xE7C7D54   | Unlock hidden settings |          | own row values (OWNTOG_VAL_0..20)
 bss    | 0xE7C7E00 | 0xE7C7E80   | Freecam                |          | state (struct fcst)
 bss    | 0xE7C7E80 | 0xE7C7EC0   | 120 Hz                 |          | hzopen state
 bss    | 0xE7C7EC0 | 0xE7C7ED8   | Mandy replaces Lucia   | charswap | swapstream state
@@ -69,5 +70,6 @@ own    | 0xE801000 | 0xE801100   | Color filter           |          | own prese
 own    | 0xE802000 | 0xE8021A0   | Custom radio           |          | gate / quiet / randpick / notrack caves (1.9.1: 0x8F6B400..)
 own    | 0xE802200 | 0xE802230   | Custom radio           |          | next-skip cave (1.9.1: 0x8F6B744)
 own    | 0xE802300 | 0xE8023C0   | Custom radio           |          | one-shot name capture, CAP_CAVE 179 B (1.9.1: 0x8F6B600)
-own    | 0xE802400 | 0xE802420   | Custom radio           |          | "no song line" cave RI_BLANK 20 B (1.9.1: 0x8F6AFE0)
-own    | 0xE802800 | 0xE802C00   | Custom radio           |          | radioinject/link.ld radio inject, 591 B used (1.9.1: 0x8F6B9A0)
+own    | 0xE802400 | 0xE802440   | Custom radio           |          | "no song line" cave RI_BLANK v2 37 B + hop station ptr RI_BLANK_HOP 0xE802438 (1.9.1: 0x8F6AFE0)
+own    | 0xE802800 | 0xE802C00   | Custom radio           |          | radiomulti/cave ri.c v2 radio inject, 630 B used (1.9.1: 0x8F6B9A0)
+own    | 0xE802C00 | 0xE802C80   | Custom radio           |          | station bitmap RIBM (1024 sound ids get our music: folder stations, live label hop; ri.c v2)
