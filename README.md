@@ -58,7 +58,7 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 - **Freecam**: press **R3** + **D-pad Left** to fly the camera freely, and again to go back. **Left stick** moves, **right stick** looks, **R1** / **L1** go up / down, hold **R2** to go faster or **L2** to go slower, **D-pad Up** / **Down** double or halve the speed (with the payload it is kept in `/data/vi-patch/freecam.txt`). The game keeps running and the character stays where it is. Made by [SoftCastleCode](https://github.com/SoftCastleCode).
 
-- **Gyro aim**: aim by moving your controller. Hold **L2** in third person, first person and when aiming down sights (**R3** while aiming in first person). In the payload it is the **Gyro Aim** row in the **VI-PATCH** tab (off by default).
+- **Gyro aim**: aim by moving your controller. Hold **L2** in third person, first person and when aiming down sights (**R3** while aiming in first person). In the payload it is the **Gyro Aim** row in the **VI-PATCH** tab (off by default). The **Camera** tab has separate **Gyro Sensitivity X** and **Gyro Sensitivity Y** sliders for the left/right and up/down sensitivity.
 
 - **No Vignette**: no dark corners when you drive fast or aim.
 

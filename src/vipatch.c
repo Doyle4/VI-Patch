@@ -1037,19 +1037,20 @@ static void fc_tick(void) {
    Settings in the cave's state S (runs/gyroaim/gyro.c struct S): +0x20 mode, sens_yaw, sens_pitch, dz, smooth,
    +0x4C local (0 = player space), +0xC0 tpoff, fpoff. Written every second (the game clears this bss once after start).
    VI-PATCH > Camera rows: Gyro Aim (on/off = the "Gyro aim" group, tog_tick), Third Person, First Person,
-   Sensitivity (1-30, 10 = 1.0) (saved in gyrorows.txt). gyro.txt = invert_x / invert_y and the advanced values. */
+   Sensitivity X (yaw) and Sensitivity Y (pitch), 1-30, 10 = 1.0 (saved in gyrorows.txt).
+   gyro.txt = invert_x / invert_y and the advanced values. */
 struct gyset { uint32_t mode; float sens_yaw, sens_pitch, dz, smooth; };
 static int g_gy_init;
 static float g_gy_sens = 1.0f, g_gy_pitch = 1.0f, g_gy_dz = 0.01f, g_gy_sm = 0.0f;
 static int g_gy_mode = 1, g_gy_ix, g_gy_iy;
-static uint32_t g_gyr[3] = { 1, 1, 10 };            /* rows: third person, first person, sensitivity */
+static uint32_t g_gyr[4] = { 1, 1, 10, 10 };        /* rows: third person, first person, sensitivity X, Y */
 static int g_gyr_last = -1;
 static void gy_write_default(void) {
     FILE *f = fopen(GYCFG, "w"); if (!f) return;
     fprintf(f, "# VI-Patch Gyro aim: VI-PATCH tab > Camera > Gyro Aim (hold L2 on foot and turn the controller to aim).\n"
-               "# The Camera rows (third / first person, sensitivity, invert) are used when they are there; these are the rest.\n"
-               "# sensitivity = camera degrees per controller degree (only without the Sensitivity row), 0.1 to 10.\n"
-               "# pitch = extra factor for up/down (1 = same as left/right).\n"
+               "# The Camera rows (third / first person, sensitivity X / Y, invert) are used when they are there; these are the rest.\n"
+               "# sensitivity = camera degrees per controller degree (only without the Sensitivity X / Y rows), 0.1 to 10.\n"
+               "# pitch = extra factor for up/down on top of the Y row (1 = same as left/right).\n"
                "# invert_x = 1: left/right the other way. invert_y = 1: up/down the other way.\n"
                "# deadzone = rad/s ignored (stops drift, 0.01). smoothing = rad/s below which small shakes are averaged (0 = off, try 0.05).\n"
                "# mode = 1 while L2 is held, 2 always on foot.\n"
@@ -1082,39 +1083,42 @@ static void gy_read(void) {
     g_gy_sens = sens; g_gy_pitch = sp; g_gy_dz = dz; g_gy_sm = sm; g_gy_mode = mode; g_gy_ix = inv_x; g_gy_iy = inv_y;
 }
 static void gyrows_load(void) {
-    FILE *f = fopen(GYROWS, "r"); unsigned a[3];
+    FILE *f = fopen(GYROWS, "r"); unsigned a[4];
     if (f) {
-        if (fscanf(f, "%u %u %u", &a[0], &a[1], &a[2]) == 3 && a[2] >= 1 && a[2] <= 30)
-            for (int i = 0; i < 3; i++) g_gyr[i] = i == 2 ? a[i] : a[i] != 0;
+        int n = fscanf(f, "%u %u %u %u", &a[0], &a[1], &a[2], &a[3]);
+        if (n == 3 && a[2] >= 1 && a[2] <= 30) a[3] = a[2];   /* older file: one sensitivity for both axes */
+        if (n >= 3 && a[2] >= 1 && a[2] <= 30 && a[3] >= 1 && a[3] <= 30)
+            for (int i = 0; i < 4; i++) g_gyr[i] = i >= 2 ? a[i] : a[i] != 0;
         fclose(f);
     }
 }
 static void gyrows_save(void) {
     FILE *f = fopen(GYROWS, "w");
-    if (f) { fprintf(f, "%u %u %u\n", g_gyr[0], g_gyr[1], g_gyr[2]); fclose(f); }
+    if (f) { fprintf(f, "%u %u %u %u\n", g_gyr[0], g_gyr[1], g_gyr[2], g_gyr[3]); fclose(f); }
 }
-#define GYR_N 3
-static const uint32_t GYR_TITLE[GYR_N] = { OWNTOG_TITLE_12, OWNTOG_TITLE_13, OWNTOG_TITLE_14 };
-static const uint32_t GYR_VAL[GYR_N] = { OWNTOG_VAL_12, OWNTOG_VAL_13, OWNTOG_VAL_14 };
-static const char *const GYR_KEY[GYR_N] = { "vip_gyro_tp", "vip_gyro_fp", "vip_gyro_sens" };
-static const char *const GYR_NAME[GYR_N] = { "Gyro third person", "Gyro first person", "Gyro sensitivity" };
-/* the 3 setting rows: first sight this launch = saved values into the rows, then follow them. 1 = rows in use */
+#define GYR_N 4
+static const uint32_t GYR_TITLE[GYR_N] = { OWNTOG_TITLE_12, OWNTOG_TITLE_13, OWNTOG_TITLE_14, OWNTOG_TITLE_18 };
+static const uint32_t GYR_VAL[GYR_N] = { OWNTOG_VAL_12, OWNTOG_VAL_13, OWNTOG_VAL_14, OWNTOG_VAL_18 };
+static const char *const GYR_KEY[GYR_N] = { "vip_gyro_tp", "vip_gyro_fp", "vip_gyro_sens_x", "vip_gyro_sens_y" };
+static const char *const GYR_NAME[GYR_N] = { "Gyro third person", "Gyro first person", "Gyro sensitivity X", "Gyro sensitivity Y" };
+/* the 4 setting rows: first sight this launch = saved values into the rows, then follow them. 1 = rows in use */
 static int gyrows_tick(void) {
     for (int i = 0; i < GYR_N; i++) if (!row_here(GYR_TITLE[i], joaat_l(GYR_KEY[i]))) { g_gyr_last = -1; return 0; }
     if (g_gyr_last < 0) {
         gyrows_load();
         for (int i = 0; i < GYR_N; i++) {
-            if (i == 2) phys_rw(g_base + GYR_VAL[i], &g_gyr[i], 4, 1);
+            if (i >= 2) phys_rw(g_base + GYR_VAL[i], &g_gyr[i], 4, 1);
             else { uint8_t b = (uint8_t)g_gyr[i]; phys_rw(g_base + GYR_VAL[i], &b, 1, 1); }
         }
         g_gyr_last = 1;
-        lg("Gyro aim rows: restored third person %u, first person %u, sensitivity %u", g_gyr[0], g_gyr[1], g_gyr[2]);
+        lg("Gyro aim rows: restored third person %u, first person %u, sensitivity X %u, Y %u",
+           g_gyr[0], g_gyr[1], g_gyr[2], g_gyr[3]);
         return 1;
     }
     int changed = -1;
     for (int i = 0; i < GYR_N; i++) {
         uint32_t v = 0;
-        if (i == 2) {
+        if (i >= 2) {
             if (phys_rw(g_base + GYR_VAL[i], &v, 4, 0)) return 1;
             if (v == 0) { g_gyr_last = -1; return 1; }   /* the menu never gives 0: an empty row (new game) = restore, never save */
             if (v > 30) { v = 30; phys_rw(g_base + GYR_VAL[i], &v, 4, 1); }
@@ -1123,7 +1127,8 @@ static int gyrows_tick(void) {
     }
     if (changed >= 0) {
         gyrows_save();
-        if (changed == 2) notify("Gyro sensitivity %u.%u", g_gyr[2] / 10, g_gyr[2] % 10);
+        if (changed >= 2) notify("Gyro sensitivity %c %u.%u", changed == 2 ? 'X' : 'Y',
+                                 g_gyr[changed] / 10, g_gyr[changed] % 10);
         else notify("%s %s", GYR_NAME[changed], g_gyr[changed] ? "on" : "off");
         lg("Gyro aim rows: %s -> %u", GYR_NAME[changed], g_gyr[changed]);
     }
@@ -1144,9 +1149,11 @@ static void gy_tick(void) {
             lg("Gyro aim: constants written again (the game had cleared them)");
     }
     if (!g_gy_init) { gy_read(); g_gy_init = 1; }
-    float sens = rows ? (float)g_gyr[2] * 0.1f : g_gy_sens;
+    float syaw = rows ? (float)g_gyr[2] * 0.1f : g_gy_sens;      /* X row (yaw) */
+    float spitch = rows ? (float)g_gyr[3] * 0.1f : g_gy_sens;    /* Y row (pitch) */
+    spitch *= g_gy_pitch;                                        /* gyro.txt extra up/down factor */
     int ix = g_gy_ix, iy = g_gy_iy;                     /* invert: gyro.txt */
-    struct gyset w = { (uint32_t)g_gy_mode, ix ? -sens : sens, (iy ? -sens : sens) * g_gy_pitch, g_gy_dz, g_gy_sm };
+    struct gyset w = { (uint32_t)g_gy_mode, ix ? -syaw : syaw, iy ? -spitch : spitch, g_gy_dz, g_gy_sm };
     uint32_t local = 0, off[2] = { rows ? !g_gyr[0] : 0u, rows ? !g_gyr[1] : 0u };
     struct gyset cur; uint32_t coff[2];
     if (phys_rw(g_base + GY_S + 0x20, &cur, sizeof cur, 0) || phys_rw(g_base + GY_S + 0xC0, coff, 8, 0)) return;
