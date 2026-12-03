@@ -1706,8 +1706,12 @@ static void ri_label(void) {
    4. Row of an icon key (game 0x2917FA0, read here without calling it): bucket [0xE379C10 + (key & 0xFFF) * 8], count
       u16 [0xE377C00 + (key & 0xFFF) * 2], u64 entries whose low 41 bits == key >> 23; object = [[0xE376C00 + page * 8]] +
       off (page = bits 41..48, off = (bits 49..63) * 8). Slot = [0xE76F230] + (u16 [object + 6] << 4): +0 texture,
-      bytes +0xC / +0xE both non-zero = in use. The row exists only after the wheel drew it once. Checked every 250 ms:
-      the game's texture is kept (g_ic_orig) and ours put back if the row is rebuilt. */
+      bytes +0xC / +0xE both non-zero = in use. The row exists only after the wheel drew it once.
+   5. Never ours in the slot when the game drops it (ic_follow, every 50 ms): dropping it (loading a save) frees
+      [object + 0x18] through the streaming allocator, and ours is not from that pool -> int 0x41 / SIGBUS (issue #135).
+      Ours while playing; the game's own texture (g_ic_orig) back as soon as the game pauses (a save is loaded from the
+      pause menu) or the slot stops being in use. Only while the wheel is open was too late: the wheel takes its icon
+      when it opens, so a 50 ms poll gave ours on some opens and The Vault's on others. */
 #include "ri_icon.h"
 #include "ri_iconhook.h"
 #define RI_ICONHOOK 0x8F6AE70u     /* stays in the eboot cave: moved to the own block, the game closed when the wheel was scrolled (console 2026-12-02); it starts a game thread (icon_worker) */
@@ -1867,18 +1871,35 @@ static void ri_icon(void) {
         lg("Radio icon: texture %llx made in %lld ms, grcTexture %llx 128x128", (unsigned long long)tex, (long long)(now_ms() - g_ic_t),
            (unsigned long long)g_ic_tex);
     }
-    if (g_ic != 2) return;
+}
+/* every 50 ms (game_loop): see 5. above. Pause = byte RVA_TIMEFLAGS + 1 != 0 (lowbit, PR #122). */
+static void ic_restore(const char *why) {
+    static int n;
+    uint64_t cur = 0;
+    if (!g_ic_slot || rc_rd(g_ic_slot, &cur, 8)) return;      /* read failed: try again in 50 ms */
+    int back = cur == g_ic_tex, r = back ? rc_wr(g_ic_slot, &g_ic_orig, 8) : 0;
+    if (n < 20) { n++; lg("Radio icon: %s, slot %llx: %s %llx rc %d", why, (unsigned long long)g_ic_slot,
+                          back ? "game's texture back" : "not ours any more, left", (unsigned long long)(back ? g_ic_orig : cur), r); }
+    if (!r) { g_ic_slot = 0; g_ic_orig = 0; }
+}
+static void ic_follow(void) {
+    static int n;
+    if (!g_game || g_rc_state != 2 || g_ic != 2 || !g_ri_iconkey) return;
+    uint8_t tf[2] = {0};
+    if (rc_rd(g_base + RVA_TIMEFLAGS, tf, 2)) return;
+    if (tf[1]) { ic_restore("game paused"); return; }
     uint64_t slot = icon_row_slot(g_ri_iconkey), cur = 0;
+    if (g_ic_slot && slot != g_ic_slot) { ic_restore(slot ? "slot moved" : "slot dropped"); if (g_ic_slot) return; }
     if (!slot || rc_rd(slot, &cur, 8)) {
         if (!g_ic_wait_log++) lg("Radio icon: waiting for the wheel to draw Custom's row once (key %llx)", (unsigned long long)g_ri_iconkey);
         return;
     }
     if (cur == g_ic_tex) return;
     if (!tex_dims_ok(cur, 0)) { if (g_ic_wait_log < 1000) { g_ic_wait_log = 1000; lg("Radio icon: slot %llx holds %llx, not a texture: left alone", (unsigned long long)slot, (unsigned long long)cur); } return; }
-    if (!g_ic_orig || slot != g_ic_slot) g_ic_orig = cur;
-    g_ic_slot = slot;
+    g_ic_orig = cur; g_ic_slot = slot;
     int r = rc_wr(slot, &g_ic_tex, 8);
-    lg("Radio icon: wheel slot %llx: %llx -> ours %llx rc %d", (unsigned long long)slot, (unsigned long long)cur, (unsigned long long)g_ic_tex, r);
+    if (n < 20) { n++; lg("Radio icon: playing, slot %llx: %llx -> ours %llx rc %d", (unsigned long long)slot, (unsigned long long)cur, (unsigned long long)g_ic_tex, r); }
+    if (r) { g_ic_slot = 0; g_ic_orig = 0; }
 }
 /* every 250 ms while the Custom radio is set up; 1 = inject test active (D3 is not used then) */
 static int ri_tick(void) {
@@ -2128,6 +2149,7 @@ static void game_loop(pid_t pid, uint64_t base, const struct pgroup *fovg) {
             usleep((useconds_t)(wait < 50 ? wait : 50) * 1000);
             if (proc_cr3(g_pid) != g_cr3) { alive = 0; break; }   /* game gone: never walk its freed page tables */
             rc_pad();
+            ic_follow();
             if (now_ms() >= cf_at) { cf_at = now_ms() + 100; cf_tick(); }
             if (now_ms() >= fast_at) { fast_at = now_ms() + 250; rc_fast(); }
         }
