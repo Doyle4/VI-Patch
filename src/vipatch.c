@@ -38,6 +38,7 @@
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/user.h>
+#include <sys/mman.h>
 #include <ps5/kernel.h>
 #include <ps5/klog.h>
 #include "colorfilter.h"   /* before patches.h: Color filter types (PR #105, SoftCastleCode) */
@@ -291,6 +292,103 @@ static int fov_write(int t, int p) {               /* two u32 writes + read back
 static int64_t now_ms(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* ------------------------------------------------------------ own memory block (src/caves.map zone "own")
+   The eboot caves are full, so mods that only the payload installs live in a block mapped into the game right after
+   the eboot image: RVA 0xE800000 (nothing is mapped from 0xE7C8000 to 0x10000000), in rel32 reach of every hook site,
+   so caves keep their 5-byte jmps. The game makes it itself: a one-shot loader (asm/ownload.asm) on the CPad::Update
+   site calls the game's own libkernel mmap (MAP_FIXED | MAP_EXCL, RWX) from the pad thread, then the site is put
+   back. Then every page is written once so phys_rw finds it.
+   Console, 2026-12-02: a block made by ptrace from a stopped game thread worked, but the next
+   save load never finished (black screen), with or without the block kept: the hijacked thread was left broken.
+   Made once the game has finished starting (own_tick: timecycle modifier table loaded and stable, i.e. main menu).
+   A payload sent again while the game runs finds the block and keeps it. */
+#define OWN_RVA   0xE800000u
+#define OWN_SZ    0x40000u
+#define OL_CAVE   0x8F69380u                  /* asm/ownload.asm (outside LPZ Framegen's 0x8F6A600..0x8F6BD31) */
+#define OL_SITE   0x8412402u                  /* CPad::Update after scePadReadState (the Gyro aim site) */
+#define OL_S      0xE7C5500u                  /* {u64 mmap, u32 req, u32 prot, u64 result} */
+static const char OL_HEX[] = "5051b801000000b903000000f00fb10d74c185055958755b50515256574150415141524153554889e54883e4f0488d3d4c6c8905be000004008b154dc18505b9125000004983c8ff4531c9ff152fc1850548890538c18505c70526c18505020000004889ec5d415b415a415941585f5e5a595883bbb005000000e90a904aff";
+static const uint8_t OL_ORIG[7] = { 0x83, 0xbb, 0xb0, 0x05, 0x00, 0x00, 0x00 };   /* cmp dword [rbx+0x5b0], 0 */
+static int g_own;                             /* 1 = the block is in this game process */
+static int g_own_pending;                     /* 1 = not made yet: own_tick waits for the game to finish starting */
+/* one call fn(OWN, OWN_SZ, prot, flags, -1, 0) through the loader on the pad thread (fn = mmap, or the exec test);
+   0 = the game ran it (*res = rax), -1 = not run */
+static int own_load(uint64_t base, uint64_t mm, uint32_t prot, uint64_t *res) {
+    uint8_t cave[sizeof OL_HEX / 2], cur[sizeof cave], site[7];
+    int n = hexb(OL_HEX, cave, sizeof cave);
+    if (phys_rw(base + OL_SITE, site, 7, 0) || memcmp(site, OL_ORIG, 7)) {
+        lg("Own block: pad site %x is not original (an older Gyro aim or another tool): no block", OL_SITE); return -1;
+    }
+    if (phys_rw(base + OL_CAVE, cur, (size_t)n, 0)) return -1;
+    for (int i = 0; i < n; i++) if (cur[i] && cur[i] != cave[i]) { lg("Own block: loader cave %x not free", OL_CAVE); return -1; }
+    struct { uint64_t fn; uint32_t req, prot; uint64_t res; } st = { mm, 0, prot, 0 };
+    uint32_t req = 1;
+    uint8_t jmp[7] = { 0xe9, 0, 0, 0, 0, 0x90, 0x90 }; int32_t rel = (int32_t)(OL_CAVE - (OL_SITE + 5)); memcpy(jmp + 1, &rel, 4);
+    if (phys_rw(base + OL_CAVE, cave, (size_t)n, 1) || phys_rw(base + OL_S, &st, sizeof st, 1) ||
+        phys_rw(base + OL_S + 8, &req, 4, 1) || phys_rw(base + OL_SITE, jmp, 7, 1)) {
+        phys_rw(base + OL_SITE, (void *)OL_ORIG, 7, 1); lg("Own block: loader write failed"); return -1;
+    }
+    int64_t t0 = now_ms();
+    while (now_ms() - t0 < 5000 && !phys_rw(base + OL_S + 8, &req, 4, 0) && req != 2) usleep(10000);
+    phys_rw(base + OL_SITE, (void *)OL_ORIG, 7, 1);           /* site back; let threads already inside get out */
+    usleep(100000);
+    if (phys_rw(base + OL_S + 8, &req, 4, 0)) return -1;
+    if (req == 1) { uint32_t z = 0; phys_rw(base + OL_S + 8, &z, 4, 1); }
+    if (req != 2) { lg("Own block: the pad thread did not run the loader (state %u, %lld ms)", req, (long long)(now_ms() - t0)); return -1; }
+    phys_rw(base + OL_S + 16, res, 8, 0);
+    lg("Own block: pad thread called %llx (prot %u) -> %llx (%lld ms)", (unsigned long long)mm, prot, (unsigned long long)*res, (long long)(now_ms() - t0));
+    return 0;
+}
+/* 1 = block ready, 0 = not (mods in it are skipped), -1 = libkernel not loaded yet (try again) */
+static int own_ensure(pid_t pid, uint64_t base) {
+    static uint8_t page[0x4000];
+    uint64_t blk = base + OWN_RVA, mm = 0, r = (uint64_t)-1;
+    g_own = 0;
+    /* an earlier payload run made it: every page of the block is present (written once at creation). Checked with the
+       page walk: kernel_proc_copyout also "succeeds" on an unmapped address (console, 2026-12-02). */
+    int present = 1; uint8_t b;
+    for (uint64_t o = 0; o < OWN_SZ && present; o += sizeof page) present = !phys_rw(blk + o, &b, 1, 0);
+    if (present) {
+        int mp = kernel_mprotect(pid, (intptr_t)blk, OWN_SZ, PROT_READ | PROT_WRITE | PROT_EXEC);
+        lg("Own block: already in the game at %llx (mprotect %d)", (unsigned long long)blk, mp);
+        return g_own = 1;                         /* made RWX by the game's mmap: mprotect is only a second hand */
+    }
+    static const char *const kl[] = { "libkernel.sprx", "libkernel_web.sprx", "libkernel_sys.sprx" };
+    uint32_t h;
+    for (int i = 0; i < 3 && !mm; i++) if (!kernel_dynlib_handle(pid, kl[i], &h) && h) mm = (uint64_t)kernel_dynlib_dlsym(pid, h, "mmap");
+    if (!mm || (int64_t)mm < 0) return -1;
+    if (own_load(base, mm, PROT_READ | PROT_WRITE | PROT_EXEC, &r)) return 0;
+    if (r != blk) {                                /* RWX refused: RW, then kernel_mprotect */
+        lg("Own block: RWX mmap refused (%llx): RW + kernel_mprotect", (unsigned long long)r);
+        if (own_load(base, mm, PROT_READ | PROT_WRITE, &r)) return 0;
+    }
+    if (r != blk) { lg("Own block: mmap at %llx gave %llx: mods in the block are off", (unsigned long long)blk, (unsigned long long)r); return 0; }
+    int mp = kernel_mprotect(pid, (intptr_t)blk, OWN_SZ, PROT_READ | PROT_WRITE | PROT_EXEC);   /* always: RWX from mmap may not be executable */
+    int wr = 0;
+    memset(page, 0, sizeof page);
+    for (uint64_t o = 0; o < OWN_SZ; o += sizeof page) wr |= kernel_proc_copyin(pid, page, (intptr_t)(blk + o), sizeof page);
+    uint32_t chk = 1;
+    int pr = phys_rw(blk + OWN_SZ - 4, &chk, 4, 0);
+    lg("Own block: %llx..%llx (RVA %x), mprotect %d, touch %d, phys_rw %d", (unsigned long long)blk,
+       (unsigned long long)(blk + OWN_SZ), OWN_RVA, mp, wr, pr);
+    if (mp || wr || pr || chk) return 0;
+    /* exec test: the pad thread runs a stub from the block (mov eax, MAGIC; lock inc dword [counter]; ret) before any
+       mod is put there. A crash right after "exec test" in the log = the block's pages are not executable. */
+    static const uint8_t T[] = { 0xb8, 0x32, 0x50, 0x49, 0x56, 0xf0, 0xff, 0x05, 0xf4, 0x00, 0x00, 0x00, 0xc3 };
+    uint64_t ta = blk + OWN_SZ - 0x1000, tr = 0; uint32_t cnt = 0;
+    if (phys_rw(ta, (void *)T, sizeof T, 1)) return 0;
+    lg("Own block: exec test at %llx...", (unsigned long long)ta);
+    if (own_load(base, ta, 0, &tr) || phys_rw(ta + 0x100, &cnt, 4, 0) || (uint32_t)tr != 0x56495032u || cnt != 1) {
+        lg("Own block: exec test FAILED (rax %llx, counter %u): mods in the block are off", (unsigned long long)tr, cnt); return 0;
+    }
+    lg("Own block: exec test OK (code in the block runs on the pad thread)");
+    return g_own = 1;
+}
+static int in_own(const struct pgroup *g) {
+    for (int i = 0; i < g->n; i++) if (g->l[i].rva >= OWN_RVA && g->l[i].rva < OWN_RVA + OWN_SZ) return 1;
+    return 0;
 }
 
 /* Settings > Camera > VI-Patch > "Third Person Field of View" (our own menu row, group Unlock hidden settings):
@@ -931,10 +1029,10 @@ static void fc_tick(void) {
         lg("Freecam: speed %.2f m/s (saved)", (double)g_fc_speed);
     }
 }
-#define GY_S     0xE7C6B00u
+#define GY_S     0xE800900u     /* own memory block (OWN_RVA) */
 #define GYCFG    DIR_ "/gyro.txt"
 #define GYROWS   DIR_ "/gyrorows.txt"
-#define GY_RO    0xE7C6C00u     /* gyro constants (bss) */
+#define GY_RO    0xE800800u     /* gyro constants (own memory block) */
 /* Gyro aim v7 (GYRO-AIM.md): the cave turns the active game camera directly (method: Gyro4All by gfgerard, MIT).
    Settings in the cave's state S (runs/gyroaim/gyro.c struct S): +0x20 mode, sens_yaw, sens_pitch, dz, smooth,
    +0x4C local (0 = player space), +0xC0 tpoff, fpoff. Written every second (the game clears this bss once after start).
@@ -1253,18 +1351,18 @@ static void rc_ui_entry(uint64_t obj, uint32_t tpl_hash) {
     lg("Radio: UI entry fd094486 not found: name entry skipped");
 }
 /* Name (RADIO-SYSTEM.md sec. 11-13, live-proven capture): the wheel only works with real game text objects. After the
-   UI entry write, a one-shot capture cave (runs\radiosys\capture2.asm, 179 B at 0x8F6B600) is chained in front of the
+   UI entry write, a one-shot capture cave (runs\radiosys\capture2.asm, 179 B at CAP_CAVE) is chained in front of the
    payload names cave: site 0x1F6B340 e93b050007909090 -> e9bb020007909090. When the wheel asks key 0xFD094486, the cave
    runs the original lookup and stores the object ptr (0xE7C7180), a hit count (0xE7C7188) and a copy (0xE7C7190).
    v2: the cave itself writes "Custom\0" into that object's string right away (same checks: vtable VA 0xA7B7D20, >= 7
    chars; counter 0xE7C718C), so the first wheel view already reads "Custom". rc_fast (250 ms) then re-checks (or writes
    it if the cave did not) and puts the site back to the payload names jump. Other keys go to the names cave as before. */
-#define CAP_CAVE  0x8F6B600u
+#define CAP_CAVE  0xE802300u     /* own memory block (was 0x8F6B600) */
 #define CAP_RES   0xE7C7180u
 #define CAP_SITE  0x1F6B340u
-static const char CAP_HEX[] = "81fe864409fd7405e9730200004883ec08e8900000004883c408ff0568bb850548890559bb85054885c07479515231c9488b140850488d0554bb8505488914085883c10883f93072e7488b1031c950488b040a52488d1565bb85054889040a5a5883c10883f94072e5488d0db0c64401483908752e488b50084885d2742531c9803c0a00741dffc183f90772f3c7024375737466c742046f6dc6420600ff05e9ba85055a59c3554889e541574156e995fcfff8";
+static const char CAP_HEX[] = "81fe864409fd7405e9739576fa4883ec08e8900000004883c408ff05684efcff488905594efcff4885c07479515231c9488b140850488d05544efcff488914085883c10883f93072e7488b1031c950488b040a52488d15654efcff4889040a5a5883c10883f94072e5488d0db059bbfb483908752e488b50084885d2742531c9803c0a00741dffc183f90772f3c7024375737466c742046f6dc6420600ff05e94dfcff5a59c3554889e541574156e9958f76f3";
 static const uint8_t CAP_SITE_PAY[8] = { 0xe9, 0x3b, 0x05, 0x00, 0x07, 0x90, 0x90, 0x90 };   /* payload names jump */
-static const uint8_t CAP_SITE_NEW[8] = { 0xe9, 0xbb, 0x02, 0x00, 0x07, 0x90, 0x90, 0x90 };
+static const uint8_t CAP_SITE_NEW[8] = { 0xe9, 0xbb, 0x6f, 0x89, 0x0c, 0x90, 0x90, 0x90 };   /* site -> CAP_CAVE */
 static int g_rc_cap;                          /* 0 off, 1 waiting for the wheel, 2 done */
 static void rc_cap_install(void) {
     uint8_t site[8], cave[179], cur[179];
@@ -1276,7 +1374,7 @@ static void rc_cap_install(void) {
     if (phys_rw(g_base + CAP_RES, (void *)z, sizeof z, 1) || phys_rw(g_base + CAP_CAVE, cave, sizeof cave, 1) ||
         phys_rw(g_base + CAP_SITE, (void *)CAP_SITE_NEW, 8, 1)) { lg("Radio: capture install write failed"); phys_rw(g_base + CAP_SITE, (void *)CAP_SITE_PAY, 8, 1); return; }
     g_rc_cap = 1;
-    lg("Radio: name capture in (site 0x1F6B340 -> 0x8F6B600): waiting for the wheel to ask key fd094486");
+    lg("Radio: name capture in (site 0x%x -> 0x%x): waiting for the wheel to ask key fd094486", CAP_SITE, CAP_CAVE);
 }
 static void rc_cap_poll(void) {
     if (g_rc_cap != 1) return;
@@ -1322,6 +1420,8 @@ static void rc_tick(void) {
             next = now_ms() + 30000;
         }
     }
+    if (g_own_pending) return;               /* its caves live in the own memory block: made first */
+    if (!g_own) { if (g_rc_state >= 0) { lg("Radio: own memory block not in the game: Custom radio off this game"); g_rc_state = -1; } return; }
     if (g_rc_state < 0) return;
     uint64_t obj = 0; uint32_t count = 0, wheel = 0; uint64_t ped = 0;
     rc_rd(g_base + 0xDCEC6C0u, &obj, 8);
@@ -1407,14 +1507,14 @@ static void rc_pad(void) {
     g_pad_last = h;
 }
 /* Radio inject (RADIO-INJECT.md), default when Custom radio is on (tv.txt = old TV path): our songs through the game's own wave
-   player. Cave runs/radioinject/ri.c (591 B, RVA 0x8F6B9A0) = slot 0 of the wave player vtable (RVA 0xA395598, original
+   player. Cave runs/radioinject/ri.c (591 B at RI_CAVE) = slot 0 of the wave player vtable (RVA 0xA395598, original
    GenerateFrame 0x6049F0). State bss 0xE7C6E00 (struct RS in ri.c): +0 game malloc, +0x18 target station sound id,
    +0x20 gain, +0x2C "IRAD". The player (vi-radio.elf, inject mode) fills the ring the cave allocates.
    T1 (console-proven 2026-12-01): any car station. T2: Custom = the real hidden station 0xFD094486 ("Thrillbilly", list
    index 40) unlocked onto the wheel (asset +0x1 flags &= ~0x30, asset +0xC order = last, radio +0x978 = 1 list changed);
    target = its sound id (station +0x8, 52 live). No radiocustom clone in this mode. */
 #include "ri_cave.h"
-#define RI_CAVE  0x8F6B9A0u
+#define RI_CAVE  0xE802800u     /* own memory block (was 0x8F6B9A0) */
 #define RI_ST    0xE7C6E00u
 #define RI_VT    0xA395598u
 #define RI_GENF  0x6049F0u
@@ -1509,15 +1609,15 @@ static void ri_install(void) {
 }
 /* No song line under Custom (as in 1.9; user 2026-12-01: our song name is parked, RADIO-INJECT.md sec. 5). The game's
    "current track of a station" 0x1B482B0 answers NULL (no track) for Custom: 20-byte cave RI_BLANK compares rdi with the
-   unlocked station pointer (bss RI_BLANK_ST, written here) and otherwise chains to the 1.9 notrack cave 0x8F6B570
-   (Custom radio group: site 0x1B482B0 -> 0x8F6B570). All 19 callers handle NULL. */
-#define RI_BLANK    0x8F6AFE0u
+   unlocked station pointer (bss RI_BLANK_ST, written here) and otherwise chains to the notrack cave 0xE802170
+   (Custom radio group: site 0x1B482B0 -> 0xE802170). All 19 callers handle NULL. */
+#define RI_BLANK    0xE802400u     /* own memory block (was 0x8F6AFE0) */
 #define RI_BLANK_ST 0xE7C6E78u
 #define NOTRACK_SITE 0x1B482B0u
-static const uint8_t RI_BLANK_CODE[20] = { 0x48, 0x8b, 0x05, 0x91, 0xbe, 0x85, 0x05, 0x48, 0x39, 0xc7, 0x75, 0x03, 0x31, 0xc0, 0xc3,
-                                           0xe9, 0x7c, 0x05, 0x00, 0x00 };
-static const uint8_t NOTRACK_JMP[7] = { 0xe9, 0xbb, 0x32, 0x42, 0x07, 0x90, 0x90 };   /* 1.9: site -> 0x8F6B570 */
-static const uint8_t RI_BLANK_JMP[7] = { 0xe9, 0x2b, 0x2d, 0x42, 0x07, 0x90, 0x90 };  /* site -> RI_BLANK */
+static const uint8_t RI_BLANK_CODE[20] = { 0x48, 0x8b, 0x05, 0x71, 0x4a, 0xfc, 0xff, 0x48, 0x39, 0xc7, 0x75, 0x03, 0x31, 0xc0, 0xc3,
+                                           0xe9, 0x5c, 0xfd, 0xff, 0xff };
+static const uint8_t NOTRACK_JMP[7] = { 0xe9, 0xbb, 0x9e, 0xcb, 0x0c, 0x90, 0x90 };   /* Custom radio group: site -> notrack cave 0xE802170 */
+static const uint8_t RI_BLANK_JMP[7] = { 0xe9, 0x4b, 0xa1, 0xcb, 0x0c, 0x90, 0x90 };  /* site -> RI_BLANK */
 static int g_ri_blank;                        /* 0 not yet, 1 in, -1 off */
 static void ri_song(void) {
     if (!g_ri_st) return;
@@ -1594,7 +1694,7 @@ static void ri_label(void) {
 }
 /* Own wheel icon (RADIO-INJECT.md sec. 7; game facts from the user's notes + our dump decode, our own code). Custom's row
    uses the donor station's icon key (The Vault). That row's texture is swapped for ours; anything failing = The Vault stays.
-   1. ri_iconhook (runs/radioinject/icon.c, 312 B at RVA 0x8F6AE70) is chained in front of the names cave at the text
+   1. ri_iconhook (runs/radioinject/icon.c, 312 B at RI_ICONHOOK) is chained in front of the names cave at the text
       lookup 0x1F6B340 (a game UI thread). Pass 1: the UI image factory 0x8EE1900(1, 1, &{128, 128}, 0, 0, 0)
       (= RawImage::Create, format 1 RGBA) -> image, count +1. It never makes a GPU texture (+0x10 stays 0, any thread).
    2. image +0x38 -> plane {u32 w, u32 h, u64 pitch, u64 size, u8 *data}: 128 rows of 512 B from RI_ICON_RGBA (ri_icon.h,
@@ -1610,7 +1710,7 @@ static void ri_label(void) {
       the game's texture is kept (g_ic_orig) and ours put back if the row is rebuilt. */
 #include "ri_icon.h"
 #include "ri_iconhook.h"
-#define RI_ICONHOOK 0x8F6AE70u
+#define RI_ICONHOOK 0x8F6AE70u     /* stays in the eboot cave: moved to the own block, the game closed when the wheel was scrolled (console 2026-12-02); it starts a game thread (icon_worker) */
 #define RI_IC       0xE7C6E50u                 /* {u32 req, u32 done, u64 img, u64 tm, u64 pthread_create, u64 tex} 0x28 B */
 #define RI_HAL_A    0xAF8D9F0u                 /* bss pointers to the two UI HALs; HAL +0x9E80 = texture manager */
 #define RI_HAL_B    0xAF8D9F8u
@@ -1869,9 +1969,9 @@ static void cf_reset(void) {
     g_cf_tries = 0; g_cf_miss = 0; g_cf_note_at = 0;
     g_cf_host = -1; g_cf_hobj = 0; g_cf_loaded = -1;
 }
-/* game and own presets: own ones need the host modifier (colorfilter.h) */
+/* game and own presets: own ones need the host modifier (colorfilter.h) and the own memory block for its params */
 static int cf_resolve_all(const struct cf_mem *m) {
-    if (cf_host_find(m, &g_cf_host, &g_cf_hobj)) g_cf_host = -1;
+    if (!g_own || cf_host_find(m, &g_cf_host, &g_cf_hobj)) g_cf_host = -1;
     g_cf_loaded = -1;
     return cf_resolve(m, CF_PRESETS, CF_N, g_cf_idx, g_cf_host);
 }
@@ -1900,6 +2000,7 @@ static void cf_tick(void) {
         g_cf_try = t + 1000;
         int n = cf_mods_count(&m);
         if (!g_cf_ready) {
+            if (g_own_pending) return;                       /* own presets need the own memory block: made first */
             g_cf_tries++;
             if (n <= 0 || n != g_cf_n_last) {
                 g_cf_n_last = n;
@@ -1964,6 +2065,29 @@ static void rows_tick(void) {
 }
 /* ------------------------------------------------------------ resident loop: fov.txt, with or without the game */
 /* once a second: read fov.txt and (game running + cave present) write a new value */
+/* once a second while the game runs: make the own memory block once the game has finished starting (timecycle modifier
+   table filled and the same count two seconds running), then apply the enabled patches that live in it */
+static void own_tick(void) {
+    static int last_n = -1;
+    if (!g_own_pending) { last_n = -1; return; }
+    struct cf_mem m = { cf_prd, cf_pwr, NULL, g_base };
+    int n = cf_mods_count(&m);
+    if (n <= 0 || n != last_n) { last_n = n; return; }
+    int r = own_ensure(g_pid, g_base);
+    if (r < 0) return;                                  /* libkernel not there yet (cannot happen this late): again */
+    g_own_pending = 0; last_n = -1;
+    int ng = sizeof GROUPS / sizeof GROUPS[0], ok = 0, bad = 0;
+    for (int i = 0; i < ng; i++) {
+        const struct pgroup *g = &GROUPS[i];
+        if (!g_on[i] || !in_own(g)) continue;
+        int st = g_own ? group_state(g_base, g) : S_FAIL;
+        if (st == S_DONE) { lg("%s: already in place (own memory block)", g->name); continue; }
+        if (st != S_ORIG || apply_group(g_base, g)) { lg("%s: SKIPPED (own memory block %s, state %d)", g->name, g_own ? "there" : "not made", st); bad++; continue; }
+        lg("%s: applied (own memory block)", g->name); ok++;
+    }
+    if (ok) memset(g_tog_last, 0xff, sizeof g_tog_last);   /* VI-PATCH rows show the new state (Gyro Aim row: on) */
+    if (bad) notify("%d patches could not be added (see payload.log)", bad);
+}
 static void fov_tick(void) {
     int t, p;
     fpfov_tick();                            /* VI-PATCH > Camera > First Person FOV row -> g_fp_pct (100 = Off) */
@@ -1996,6 +2120,7 @@ static void game_loop(pid_t pid, uint64_t base, const struct pgroup *fovg) {
             if (c != g_cave) lg(c ? "FOV: view cave present, following " FOVCFG : "FOV: view cave not present, nothing is written");
             g_cave = c;
         }
+        own_tick();
         fov_tick();
         int alive = 1;
         int64_t fast_at = now_ms() + 250, cf_at = 0;
@@ -2008,7 +2133,7 @@ static void game_loop(pid_t pid, uint64_t base, const struct pgroup *fovg) {
         }
         if (!alive) break;
     }
-    g_game = g_cave = 0; g_mem_t = g_mem_p = 0;
+    g_game = g_cave = 0; g_mem_t = g_mem_p = 0; g_own = g_own_pending = 0;
     if (g_rc_play) { player_cmd("pause"); g_rc_play = 0; lg("Radio: game closed while Custom played: player pause"); }
     lg("GTA VI closed: waiting for the next launch");
 }
@@ -2030,13 +2155,16 @@ static uint64_t patch_game(pid_t pid, int n) {
     for (int i = 0; i < 1000 && !(g_cr3 = proc_cr3(pid)); i++) usleep(10000);
     lg("GTA pid %d base 0x%llx cr3 %llx", pid, (unsigned long long)base, (unsigned long long)g_cr3);
     if (!base || !g_cr3) { notify("could not reach the game"); return 0; }
+    /* own memory block: made later by own_tick, always (Gyro aim can be switched on live from its row, Color filter's
+       own presets use it); patches that live in it are applied then */
+    g_own = 0; g_own_pending = 1;
 
-    int ok = 0, already = 0, skipped = 0;
+    int ok = 0, already = 0, skipped = 0, later = 0;
     int st[32];
     /* wait until the code is loaded: every group either original or already patched (max 60 s) */
     for (int t = 0; t < 3000; t++) {
         int ready = 1;
-        for (int i = 0; i < n; i++) { if (!g_on[i]) continue; st[i] = group_state(base, &GROUPS[i]); if (st[i] == S_FAIL || st[i] == S_MIXED) ready = 0; }
+        for (int i = 0; i < n; i++) { if (!g_on[i] || (in_own(&GROUPS[i]) && !g_own)) continue; st[i] = group_state(base, &GROUPS[i]); if (st[i] == S_FAIL || st[i] == S_MIXED) ready = 0; }
         if (ready) break;
         usleep(20000);
     }
@@ -2048,6 +2176,7 @@ static uint64_t patch_game(pid_t pid, int n) {
             for (int j = 0; j < n; j++) if (g_on[j] && (GROUPS[j].l == gW21 || GROUPS[j].l == gW32)) uw = 1;
             if (uw) { lg("%s: off (an Ultrawide patch is on; they can't be used together)", g->name); continue; }
         }
+        if (in_own(g)) { lg("%s: later, once the game has started (own memory block)", g->name); later++; continue; }
         if (g->l == g_names && base != 0x400000) { lg("%s: SKIPPED (eboot base is not 0x400000)", g->name); skipped++; continue; }
         if (st[i] == S_ORIG) st[i] = group_state(base, g);   /* re-check: an earlier patch may share these bytes */
         if (st[i] == S_DONE) { lg("%s: already in place", g->name); already++; continue; }
@@ -2066,7 +2195,7 @@ static uint64_t patch_game(pid_t pid, int n) {
     }
     if (skipped) notify("%d patches applied, %d skipped (see /data/vi-patch/payload.log)", ok + already, skipped);
     else notify("%d patches applied", ok + already);
-    lg("done: %d applied, %d already, %d skipped", ok, already, skipped);
+    lg("done: %d applied, %d already, %d skipped, %d later", ok, already, skipped, later);
     return base;
 }
 

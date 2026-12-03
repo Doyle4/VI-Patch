@@ -1,0 +1,73 @@
+# VI-Patch cave map (eboot 01.002.001): who owns which bytes of the two free areas in the eboot.
+#
+#   text: 0x8F692DC..0x8F6C000  tail of the .text segment up to the next page (code caves, 11 556 B)
+#   bss : 0xE7C54E8..0xE7C8000  tail of the .data/.bss segment up to the next page (state / data, 11 032 B)
+#   own : 0xE800000..0xE840000  the payload's own memory block (vipatch.c OWN_RVA, 256 KB, RWX), mapped into the game
+#                               by the payload at every game start: payload-only mods, never in the XML
+#
+# text and bss are only the page padding after a segment: they cannot grow. Mods that only the payload installs
+# go to "own". Every cave, every state word and every
+# linker script address must sit inside a reservation of its mod here. check_caves.py (run by make) fails when
+#   - two reservations overlap (allowed only when both carry the same excl tag: mods you cannot turn on together),
+#   - a patches.h line, an XML line, a #define / %define, a link.ld address or a "N B at RVA" cave is outside
+#     every reservation, or (patches.h / XML lines) inside a reservation of another mod.
+# New mod: pick a free gap (python3 check_caves.py --report), add your rows here in the same PR.
+#
+# zone | start     | end (excl.) | owner                  | excl     | note
+text   | 0x8F692E0 | 0x8F69380   | First person           |          | camera switch cave
+text   | 0x8F69380 | 0x8F69400   | Own block loader       |          | asm/ownload.asm, one-shot, 127 B (kept out of LPZ Framegen's 0x8F6A600..0x8F6BD31)
+text   | 0x8F69400 | 0x8F69580   | Unlock hidden settings |          | names / VI-PATCH requests cave (0x8F69400) + owntab lookup (0x8F6954C)
+text   | 0x8F69580 | 0x8F696FA   | No clothing            |          |
+text   | 0x8F69700 | 0x8F697E9   | Mandy replaces Lucia   | charswap |
+text   | 0x8F69700 | 0x8F697E9   | Vicky replaces Lucia   | charswap |
+text   | 0x8F69800 | 0x8F69B7D   | No clothing            |          |
+text   | 0x8F69B80 | 0x8F69FE7   | Mandy replaces Lucia   | charswap |
+text   | 0x8F69B80 | 0x8F69FE7   | Vicky replaces Lucia   | charswap |
+text   | 0x8F6A000 | 0x8F6A1F5   | No clothing            |          |
+text   | 0x8F6A220 | 0x8F6A26C   | Ultrawide 21:9         | uw       | asm/uw_fov.asm (aspect immediate at +0x11 / +0x3F)
+text   | 0x8F6A220 | 0x8F6A26C   | Ultrawide 32:9         | uw       |
+text   | 0x8F6A270 | 0x8F6A39E   | FOV                    |          | asm/fov.asm (hook 0x8F6A2C1)
+text   | 0x8F6A39E | 0x8F6A3F6   | No clothing            |          |
+text   | 0x8F6A400 | 0x8F6A5FA   | Weather fix            |          |
+text   | 0x8F6A600 | 0x8F6AB5F   | Gyro aim XML           |          | gyro/xml build, not in PPSA38500.xml yet (payload gyro is in "own")
+text   | 0x8F6AC00 | 0x8F6AD1E   | Mandy replaces Lucia   | charswap | asm/swapstream.asm
+text   | 0x8F6AC00 | 0x8F6AD1E   | Vicky replaces Lucia   | charswap | asm/swapstream.asm
+text   | 0x8F6AE00 | 0x8F6AE6D   | No clothing            |          |
+text   | 0x8F6AE70 | 0x8F6AFE0   | Custom radio           |          | radioinject/icon.ld icon hook, 312 B used. Stays here: in the own block the game closed on wheel scroll (it starts a game thread)
+text   | 0x8F6B000 | 0x8F6B3B1   | Freecam                |          | asm/freecam.asm
+text   | 0x8F6B700 | 0x8F6B744   | Custom radio           |          | radio/custom/offcave.asm (clone mode: tv.txt; written by radiocustom.elf)
+text   | 0x8F6B780 | 0x8F6B880   | Custom radio           |          | radio/custom/skipcave.asm (clone mode: tv.txt; written by radiocustom.elf)
+text   | 0x8F6B880 | 0x8F6B992   | Unlock hidden settings |          | names cave 2 / owntab
+text   | 0x8F6BC00 | 0x8F6BDC2   | Gyro aim XML           |          | gyro/xml build text 2
+text   | 0x8F6BE00 | 0x8F6BEF0   | 120 Hz                 |          | hz120/hzopen.asm
+text   | 0x8F6BF00 | 0x8F6BF5A   | No Bloom               |          |
+text   | 0x8F6BFA8 | 0x8F6BFF8   | FOV                    |          | asm/fov_fp.asm
+#
+bss    | 0xE7C5500 | 0xE7C5518   | Own block loader       |          | {u64 mmap, u32 req, u32 prot, u64 result}
+bss    | 0xE7C6000 | 0xE7C6B00   | Custom radio           |          | clone station (0x670) + asset copy (+0x700, up to 0x400)
+bss    | 0xE7C6B00 | 0xE7C6C10   | Gyro aim XML           |          | gyro/xml build state (no constants: its link.ld asserts an empty .rodata)
+bss    | 0xE7C6CC0 | 0xE7C6F60   | Custom radio           |          | song text, labels A/B, inject state, icon, counters
+bss    | 0xE7C7020 | 0xE7C7088   | Unlock hidden settings |          |
+bss    | 0xE7C7180 | 0xE7C71C0   | Custom radio           |          | name capture result (ptr, hits, 0x30 copy)
+bss    | 0xE7C7200 | 0xE7C7210   | Unlock hidden settings |          |
+bss    | 0xE7C72C0 | 0xE7C7358   | Unlock hidden settings |          |
+bss    | 0xE7C7500 | 0xE7C7BE8   | Unlock hidden settings |          | row records
+bss    | 0xE7C7D00 | 0xE7C7D48   | Unlock hidden settings |          | own row values (OWNTOG_VAL_0..17)
+bss    | 0xE7C7E00 | 0xE7C7E80   | Freecam                |          | state (struct fcst)
+bss    | 0xE7C7E80 | 0xE7C7EC0   | 120 Hz                 |          | hzopen state
+bss    | 0xE7C7EC0 | 0xE7C7ED8   | Mandy replaces Lucia   | charswap | swapstream state
+bss    | 0xE7C7EC0 | 0xE7C7ED8   | Vicky replaces Lucia   | charswap | swapstream state
+bss    | 0xE7C7F00 | 0xE7C7F08   | Weather fix            |          | Weather 3.3 key
+bss    | 0xE7C7F20 | 0xE7C7F30   | Unlock hidden settings |          | VI-PATCH requests (weather, time, season, cycle)
+bss    | 0xE7C7F80 | 0xE7C7F90   | FOV                    |          | percent third / first person
+#
+own    | 0xE800000 | 0xE800600   | Gyro aim               |          | gyro/link.ld .text (stub + gyro), 1375 B used
+own    | 0xE800600 | 0xE800800   | Gyro aim               |          | gyro/link.ld .text2, 450 B used
+own    | 0xE800800 | 0xE800900   | Gyro aim               |          | constants (gyro/link.ld .rodata), 120 B used
+own    | 0xE800900 | 0xE800A00   | Gyro aim               |          | settings / state (gyro.c struct S, GY_S)
+own    | 0xE801000 | 0xE801100   | Color filter           |          | own presets' params (CF_HOST_BUF, 21 x 12 B)
+own    | 0xE802000 | 0xE8021A0   | Custom radio           |          | gate / quiet / randpick / notrack caves (1.9.1: 0x8F6B400..)
+own    | 0xE802200 | 0xE802230   | Custom radio           |          | next-skip cave (1.9.1: 0x8F6B744)
+own    | 0xE802300 | 0xE8023C0   | Custom radio           |          | one-shot name capture, CAP_CAVE 179 B (1.9.1: 0x8F6B600)
+own    | 0xE802400 | 0xE802420   | Custom radio           |          | "no song line" cave RI_BLANK 20 B (1.9.1: 0x8F6AFE0)
+own    | 0xE802800 | 0xE802C00   | Custom radio           |          | radioinject/link.ld radio inject, 591 B used (1.9.1: 0x8F6B9A0)

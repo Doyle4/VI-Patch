@@ -18,12 +18,13 @@
 #define CF_OV_ON    0xD79C5ACu   /* u8 */
 
 /* Own presets (CF_VARS): the host is the first modifier with no params of its own (count 0, params at its inline slot
-   obj+0x10, flags +0x48 0, +0x20 0, no second array +0x28). Its params pointer is aimed at CF_HOST_BUF (free bss, zero
-   in the dump and no code reference) and its group (+0x50, blend order) set to 5000 like Miami Pink: group 0 is
+   obj+0x10, flags +0x48 0, +0x20 0, no second array +0x28). Its params pointer is aimed at CF_HOST_BUF (in the payload's
+   own memory block, vipatch.c OWN_RVA; up to 1.9.1 it was free bss at CF_HOST_BUF_OLD) and its group (+0x50, blend order) set to 5000 like Miami Pink: group 0 is
    overwritten by the game's base grade. The host then goes through the override slot like any game modifier.
    Params are 12 bytes {u32 var, f32 A, f32 B}. Vars (mapped on console): 679-681 full-screen tint
    color, 654 saturation, 984 = 1/1 photo mode grading on, then 1003 saturation and 1007 contrast. */
-#define CF_HOST_BUF   0xE7C7C00u   /* up to 0xE7C7D00 (OWNTOG row values) */
+#define CF_HOST_BUF     0xE801000u   /* own memory block (OWN_RVA + 0x1000), 0x100 bytes */
+#define CF_HOST_BUF_OLD 0xE7C7C00u   /* eboot bss buffer of payloads up to 1.9.1: still recognised as ours (caves:ignore) */
 #define CF_HOST_MAX   21u          /* 21 * 12 = 252 bytes */
 #define CF_HOST_GROUP 5000
 
@@ -64,7 +65,7 @@ static int cf_find(const struct cf_mem *m, uint32_t hash, int32_t *idx) {
     return -1;
 }
 
-/* the host modifier: index and object address. An earlier payload run may have left it pointing at CF_HOST_BUF. */
+/* the host modifier: index and object address. An earlier payload run may have left it pointing at CF_HOST_BUF(_OLD). */
 static int cf_host_find(const struct cf_mem *m, int32_t *idx, uint64_t *obj) {
     uint64_t mp = 0; uint16_t mn = 0;
     if (m->rd(m->ctx, m->base + CF_MODS_PTR, &mp, 8) || m->rd(m->ctx, m->base + CF_MODS_N, &mn, 2) || !mp) return -1;
@@ -76,7 +77,7 @@ static int cf_host_find(const struct cf_mem *m, int32_t *idx, uint64_t *obj) {
             if (!buf[j] || m->rd(m->ctx, buf[j], o, sizeof o)) continue;
             memcpy(&cnt, o + 4, 4); memcpy(&p, o + 8, 8); memcpy(&f20, o + 0x20, 4); memcpy(&p2, o + 0x28, 8);
             memcpy(&flags, o + 0x48, 4);
-            int ours = p == m->base + CF_HOST_BUF;
+            int ours = p == m->base + CF_HOST_BUF || p == m->base + CF_HOST_BUF_OLD;
             if (f20 || p2 || flags || !(ours || (cnt == 0 && p == buf[j] + 0x10))) continue;
             *idx = (int32_t)(i + j); *obj = buf[j];
             return 0;

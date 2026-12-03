@@ -4,10 +4,10 @@ OUTG = 0xDD42B98;
 GENF = 0x6049F0;
 ENTRY(ri_gen)
 SECTIONS {
-  /* free: 0x8F6B9A0..0x8F6BBFF (old FrameGen 3b test area, after owntab/names code which ends <= 0x8F6B9A0) */
-  . = 0x8F6B9A0;
+  /* the payload's own memory block (src/caves.map zone "own"); up to 1.9.1 at 0x8F6B9A0 in the eboot text cave */
+  . = 0xE802800;
   .text : { *(.text*) }
-  ASSERT(. <= 0x8F6BC00, "radio inject cave too big (0x8F6BC00 = gyro text2)")
+  ASSERT(. <= 0xE802C00, "radio inject cave too big (0xE802C00 = next own block slot)")
   . = 0xE7C6E80;
   .rodata : { *(.rodata*) *(.data*) *(.bss*) *(COMMON) }
   ASSERT(SIZEOF(.rodata) == 0, "no constants in memory: code pages are execute-only")
