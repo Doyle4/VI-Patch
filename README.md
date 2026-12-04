@@ -83,11 +83,17 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
   <tr><td align="center"><a href="images/color-filter/bleach.jpg"><img src="images/color-filter/bleach.jpg" width="260" alt="9 Bleach"></a><br>9 Bleach</td><td align="center"><a href="images/color-filter/cold-blue.jpg"><img src="images/color-filter/cold-blue.jpg" width="260" alt="10 Cold Blue"></a><br>10 Cold Blue</td><td align="center"><a href="images/color-filter/matrix.jpg"><img src="images/color-filter/matrix.jpg" width="260" alt="11 Matrix"></a><br>11 Matrix</td></tr>
   </table>
 
-Most patches work with both the XML and the payload. Those marked **(payload only)** need the **VI-Patch Payload**: they are not in the XML. **(XML only)** = only in the XML.
+---
 
-| Payload only | XML only |
-|---|---|
-| Custom radio, Unlock hidden settings, Third person FOV, Color filter | Unlock FPS |
+## XML or Payload?
+
+Most patches work with **both**. A few don't:
+
+- 📦 **Payload only:** Custom radio · Unlock hidden settings · Third person FOV · Color filter · 120 Hz switch
+- 📄 **XML only:** Unlock FPS
+
+> [!NOTE]
+> Patches marked **(payload only)** or **(XML only)** in the list below only work with that one.
 
 ---
 
