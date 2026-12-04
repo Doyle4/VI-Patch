@@ -3,6 +3,8 @@
 
   python3 check_caves.py            check, exit 1 on any problem
   python3 check_caves.py --report   also print the free gaps of each zone
+  python3 check_caves.py --compat   also list, for every other project's range ("ext" rows), the VI-Patch mods that
+                                    overlap it (those cannot run together with it)
 """
 import os
 import re
@@ -35,7 +37,9 @@ def load_map(path):
             continue
         zone, s, e, owner = f[0], int(f[1], 16), int(f[2], 16), f[3]
         excl = f[4] if len(f) > 4 else ""
-        r = dict(zone=zone, start=s, end=e, owner=owner, excl=excl, where=f"caves.map:{n}")
+        tags = excl.split()
+        r = dict(zone=zone, start=s, end=e, owner=owner, where=f"caves.map:{n}",
+                 ext="ext" in tags, excl=" ".join(x for x in tags if x != "ext"))
         lo, hi = ZONES.get(zone, (0, 0))
         if zone not in ZONES:
             errs.append(f"{r['where']}: unknown zone {zone!r}")
@@ -45,6 +49,8 @@ def load_map(path):
     for i, a in enumerate(rows):
         for b in rows[i + 1:]:
             if a["start"] < b["end"] and b["start"] < a["end"]:
+                if a["ext"] or b["ext"]:            # another project's range: listed by --compat, never an error
+                    continue
                 if a["excl"] and a["excl"] == b["excl"] and a["owner"] != b["owner"]:
                     continue
                 errs.append(f"{b['where']}: {b['owner']} {b['start']:#x}..{b['end']:#x} overlaps "
@@ -59,6 +65,12 @@ def src_files():
             if fn in SKIP_FILES or not fn.endswith((".c", ".h", ".asm", ".ld", ".xml")):
                 continue
             yield os.path.join(root, fn)
+
+
+def defaults_on(path):
+    """GROUPS names that are on by default (vipatch.txt), from patches.h."""
+    text = open(path, encoding="utf-8").read()
+    return {name for name, on in re.findall(r'\{\s*"([^"]+)"\s*,\s*(\d+)\s*,\s*[^,]+,\s*\w+\s*\}', text) if on == "1"}
 
 
 def uses_patches_h(path):
@@ -119,7 +131,7 @@ def check(rows, uses):
     errs = []
     for a, size, owner, where in uses:
         e = a + size
-        inside = [r for r in rows if r["start"] <= a and e <= r["end"]]
+        inside = [r for r in rows if not r["ext"] and r["start"] <= a and e <= r["end"]]
         if not inside:
             errs.append(f"{where}: {a:#x}..{e:#x} ({owner or 'no owner'}) is not inside any caves.map reservation")
         elif owner and not any(r["owner"].lower() == owner.lower() for r in inside):
@@ -130,7 +142,7 @@ def check(rows, uses):
 
 def report(rows):
     for z, (lo, hi) in ZONES.items():
-        iv = sorted((r["start"], r["end"]) for r in rows if r["zone"] == z)
+        iv = sorted((r["start"], r["end"]) for r in rows if r["zone"] == z and not r["ext"])
         used, cur, gaps = 0, lo, []
         for s, e in iv:
             if s > cur:
@@ -146,13 +158,27 @@ def report(rows):
                 print(f"    free {s:#x}..{e:#x}  {e - s} B")
 
 
+def compat(rows, on):
+    ours = [r for r in rows if not r["ext"]]
+    seen = []
+    for x in (r for r in rows if r["ext"]):
+        if x["owner"] in seen:
+            continue
+        seen.append(x["owner"])
+        hit = sorted({o["owner"] for o in ours for y in rows if y["ext"] and y["owner"] == x["owner"]
+                      and o["start"] < y["end"] and y["start"] < o["end"]})
+        dflt = [h for h in hit if h in on or h == "Own block loader"]
+        print(f"{x['owner']}: " + (", ".join(h + (" (on by default)" if h in dflt else "") for h in hit) or "no clash"))
+
+
 def main():
     rows, errs = load_map(os.path.join(HERE, "caves.map"))
-    uses = []
+    uses, on = [], set()
     for p in src_files():
         b = os.path.basename(p)
         if b == "patches.h":
             uses += uses_patches_h(p)
+            on = defaults_on(p)
             uses += [u for u in uses_generic(p)]
         elif b.endswith(".xml"):
             uses += uses_xml(p)
@@ -161,6 +187,8 @@ def main():
     errs += check(rows, uses)
     if "--report" in sys.argv:
         report(rows)
+    if "--compat" in sys.argv:
+        compat(rows, on)
     for e in errs:
         print("caves:", e, file=sys.stderr)
     print(f"caves: {len(rows)} reservations, {len(uses)} uses checked, {len(errs)} problem(s)",
