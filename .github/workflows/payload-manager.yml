@@ -1,0 +1,39 @@
+name: payload-manager
+# Attaches payloads.json and icons.json to each release, so Payload Manager users
+# can add https://github.com/<repo>/releases/latest/download/payloads.json as a source.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to (re)build the catalog for, e.g. v1.9.2
+        required: true
+permissions:
+  contents: write
+jobs:
+  catalog:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+      - name: Download vi-patch.elf
+        run: |
+          for i in 1 2 3 4 5 6; do
+            gh release download "$TAG" -R "$REPO" -p vi-patch.elf -D dl --clobber && exit 0
+            echo "vi-patch.elf not on $TAG yet, retrying"; sleep 20
+          done
+          echo "::error::$TAG has no vi-patch.elf asset"; exit 1
+      - name: Build catalog
+        run: |
+          DATE=$(gh release view "$TAG" -R "$REPO" --json publishedAt --jq '.publishedAt[:10]')
+          python3 -B .github/scripts/pldmgr_catalog.py --repo "$REPO" --tag "$TAG" \
+            --date "$DATE" --elf dl/vi-patch.elf --icon src/icon/custom-icon-flat.png --out out
+      - name: Attach to release
+        run: gh release upload "$TAG" -R "$REPO" out/payloads.json out/icons.json --clobber
