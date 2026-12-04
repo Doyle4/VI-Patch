@@ -48,8 +48,6 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 - **Vicky replaces Lucia**: Lucia becomes Vicky, with her own face and default outfit. Just a model swap, expect bugs. Works in a new game and on loaded saves: on a save, Lucia's saved look turns into Vicky a few seconds after loading.
 
-- **Custom radio (payload only)**: a new **Custom** station in the radio wheel that plays **your own music**. Put **MP3, FLAC, OGG or WAV** files in `/data/vi-patch/radio/` or create a folder called `radio` on a USB drive and use it. In a car, open radio menu and pick **Custom** its has [VI icon](https://github.com/ZiZc3/VI-Patch/blob/main/src/icon/custom-icon-flat.png). **L3** + **D-pad Right / Left** = next / previous song. New songs are found every time the game starts.
-
 - **Custom radio (payload only)**: a new **Custom** station in the radio wheel that plays **your own music**. Put **MP3, FLAC, OGG or WAV** files in `/data/vi-patch/radio/` or in a folder called `radio` on a USB drive. In a car, open the radio wheel and pick **Custom** (the [VI icon](https://github.com/ZiZc3/VI-Patch/blob/main/src/icon/custom-icon-flat.png)).
   - **Folders:** make folders inside `radio`, one per playlist (up to 16). Each one shows its own name and picture in the wheel (put a `cover.png` or `cover.jpg` in the folder).
   - **Controls:** **R2 / L2** (wheel open) = next / previous song · **L3** (wheel open) = next folder · **L3 + D-pad Right / Left** = next / previous song anytime.
