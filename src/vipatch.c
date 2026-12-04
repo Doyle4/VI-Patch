@@ -1560,6 +1560,7 @@ static uint64_t g_ri_st;                      /* the unlocked hidden station (T2
 static uint64_t g_ri_iconkey;                 /* Custom's wheel icon key (the donor's), 0 = none */
 #define RI_HASH 0xFD094486u
 #define RI_ICON_DONOR 0x914C61B6u                 /* hidden station whose wheel icon Custom borrows (lowbit's choice) */
+#define RI_FX_REF 0x0020283Cu                     /* the hidden station's effect reference (asset +0x2C), 01.002.001 */
 static int ri_wanted(void) { return access(RADIO_DIR "/tv.txt", F_OK) != 0; }   /* default; tv.txt = old ShellUI TV path */
 /* T2: unlock the hidden station onto the wheel; UI entry icon key cleared (empty box), name via the capture ("Custom") */
 static void ri_unlock(uint64_t obj) {
@@ -1582,6 +1583,14 @@ static void ri_unlock(uint64_t obj) {
     if (ord <= maxo) r |= rc_wr(as + 0xC, &nord, 4); else nord = ord;
     r |= rc_wr(obj + 0x978, &one, 1);
     lg("Radio inject: unlock flags %08x -> %08x, order %u -> %u (wheel max %u), list changed rc %d", fl, nfl, ord, nord, maxo, r);
+    /* Stereo (issue #160): the station's settings name an effect (asset +0x2C; 139 of the 141 stations have none) that
+       the game puts on the station's stereo submix each time the radio starts it, and that effect plays its left input
+       on both sides: our right channel was lost after the wave player. No effect = stereo, like any game station.
+       Only the known reference is cleared; anything else is left as it is. */
+    uint32_t fx = 0, nofx = 0xFFFFFFFFu;
+    if (rc_rd(as + 0x2C, &fx, 4)) lg("Radio inject: station effect unreadable: left alone (Custom stays mono)");
+    else if (fx == RI_FX_REF) lg("Radio inject: station effect %08x -> none (stereo) rc %d", fx, rc_wr(as + 0x2C, &nofx, 4));
+    else if (fx != nofx) lg("Radio inject: station effect %08x is not the known one: left alone", fx);
     g_ri_st = st;
     /* UI entry of the station ([obj+8], 0x18 B {hash, text key, u64 icon keys, ..}): icon keys +8 = the donor station's
        (RI_ICON_DONOR, a station that is not on the wheel), else 0 = empty box. Idea from lowbit's viradio (PR #122). */
