@@ -1,5 +1,4 @@
 /* VI-Patch radio inject (RADIO-INJECT.md): our songs played by the game's own wave player.
- * v2 (stations per folder + live label): besides RS.target, every sound id set in the bitmap RIBM gets the ring.
  * Installed as slot 0 of the game's wave player vtable (RVA 0xA395598, original GenerateFrame 0x6049F0).
  *   1. run the game's GenerateFrame (it decodes 256 samples per channel into the mixer buffers)
  *   2. if this wave player belongs to the target station (word +0x34 == RS.target), overwrite its channel buffers
@@ -38,7 +37,6 @@ extern struct RS RIST __attribute__((visibility("hidden")));
 extern u64 AUDG __attribute__((visibility("hidden")));     /* [0xE7BB860] audio globals, +0x1548 = mixer tick */
 extern u64 OUTG __attribute__((visibility("hidden")));     /* [0xDD42B98] +0x28 = mixer channel buffers */
 extern u8 GENF(void *wp) __attribute__((visibility("hidden")));
-extern const volatile u8 RIBM[] __attribute__((visibility("hidden")));   /* own 0xE802C00: 1024-bit map of extra station sound ids (payload) */
 
 static inline float K(u32 bits) { float f; __asm__("movd %1, %0" : "=x"(f) : "r"(bits)); return f; }
 
@@ -57,8 +55,7 @@ u8 ri_gen(u8 *wp) {
         return r;
     }
     if (!r) return r;
-    u32 id = *(const u16 *)(wp + 0x34);                     /* target, or any station the payload marked: folder stations, */
-    if (id != (u16)s->target && !(id < 1024 && (RIBM[id >> 3] >> (id & 7) & 1))) return r;   /* the live label hop */
+    if (*(const u16 *)(wp + 0x34) != (u16)s->target) return r;
     u64 g = AUDG, o = OUTG;
     if (!g || !o) return r;
     u64 ob = *(const u64 *)(o + 0x28);

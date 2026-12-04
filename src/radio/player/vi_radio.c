@@ -133,20 +133,143 @@ static void load_settings(void) {
 }
 static char *g_tracks[MAXT];
 static int g_nt;
-static void scan(const char *dir) {
+/* Stations per folder (issue #149): songs right in radio/ = folder 0 "Custom"; every subfolder of radio/ (PS5 and USB, same
+   name = same station) with songs = one more folder. Each folder is its own playlist; the payload maps folder k to wheel
+   station k and sends "folder k" when the player tunes it. folders.txt tells the payload the list. */
+#define MAXF 32
+static struct { char name[64]; int n, *ord, pos; double start; char dirs[4][256]; int nd; char shown[48]; int cover; } g_f[MAXF];
+static int g_nf, g_fcur;
+static int g_tf[MAXT];                          /* folder of each track */
+static int folder_of(const char *name) {
+    for (int k = 0; k < g_nf; k++) if (!strcmp(g_f[k].name, name)) return k;
+    if (g_nf >= MAXF) return -1;
+    snprintf(g_f[g_nf].name, sizeof g_f[g_nf].name, "%s", name);
+    return g_nf++;
+}
+static void scan_files(const char *dir, const char *fname) {
     DIR *d = opendir(dir);
     if (!d) return;
     struct dirent *e;
+    int f = -1;
     while ((e = readdir(d)) && g_nt < MAXT) {
         if (e->d_name[0] == '.' || !vr_is_audio(e->d_name)) continue;
+        if (f < 0) {
+            if ((f = folder_of(fname)) < 0) { L("more than %d folders: %s left out", MAXF, dir); break; }
+            if (g_f[f].nd < 4) snprintf(g_f[f].dirs[g_f[f].nd++], sizeof g_f[f].dirs[0], "%s", dir);   /* for station.txt / cover */
+        }
         int dup = 0;                           /* the same song on the PS5 and on USB: keep one (data folder is scanned first) */
-        for (int k = 0; k < g_nt && !dup; k++) { const char *b = strrchr(g_tracks[k], '/'); dup = b && !strcmp(b + 1, e->d_name); }
+        for (int k = 0; k < g_nt && !dup; k++) { const char *b = strrchr(g_tracks[k], '/'); dup = g_tf[k] == f && b && !strcmp(b + 1, e->d_name); }
         if (dup) { L("skip duplicate %s/%s", dir, e->d_name); continue; }
         char p[512];
         snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        g_tf[g_nt] = f;
         g_tracks[g_nt++] = strdup(p);
     }
     closedir(d);
+}
+/* station.txt (first non-empty line, not starting with #) = the name on the wheel; cover.png / cover.jpg / cover.jpeg =
+   the wheel icon: decoded (stb_image, public domain, PNG + JPEG only), centre-cropped to a square, scaled to 128x128 RGBA
+   and written to /data/vi-patch/radio/covers/<k>.rgba for the payload (issue #131, bystritskiy's idea). */
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_NO_STDIO
+#define STBI_NO_HDR
+#define STBI_NO_LINEAR
+#define STBI_NO_SIMD
+#define STBI_NO_THREAD_LOCALS             /* no TLS: avoids pthread_key_* imports */
+#define STBI_ASSERT(x) ((void)0)          /* no abort() import */
+#define STB_IMAGE_IMPLEMENTATION
+#include "../third_party/stb_image.h"
+static unsigned char *read_all(const char *p, int *n) {
+    FILE *f = fopen(p, "rb"); if (!f) return NULL;
+    fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
+    unsigned char *b = sz > 0 && sz < (16 << 20) ? malloc((size_t)sz) : NULL;
+    if (b && fread(b, 1, (size_t)sz, f) != (size_t)sz) { free(b); b = NULL; }
+    fclose(f); *n = (int)sz; return b;
+}
+static int cover_write(const char *src, int k) {
+    int n = 0, w = 0, h = 0, c = 0;
+    unsigned char *file = read_all(src, &n);
+    if (!file) return 0;
+    unsigned char *img = stbi_load_from_memory(file, n, &w, &h, &c, 4);
+    free(file);
+    if (!img || w < 1 || h < 1) { L("cover %s: cannot decode (%s)", src, stbi_failure_reason()); if (img) stbi_image_free(img); return 0; }
+    static unsigned char out[128 * 128 * 4];
+    int s = w < h ? w : h, x0 = (w - s) / 2, y0 = (h - s) / 2;
+    for (int y = 0; y < 128; y++) for (int x = 0; x < 128; x++) {       /* box average of the source pixels under each output pixel */
+        int sx0 = x0 + x * s / 128, sx1 = x0 + (x + 1) * s / 128, sy0 = y0 + y * s / 128, sy1 = y0 + (y + 1) * s / 128;
+        if (sx1 <= sx0) sx1 = sx0 + 1;
+        if (sy1 <= sy0) sy1 = sy0 + 1;
+        unsigned acc[4] = {0}, cnt = 0;
+        for (int yy = sy0; yy < sy1 && yy < h; yy++) for (int xx = sx0; xx < sx1 && xx < w; xx++) {
+            const unsigned char *p = img + ((size_t)yy * w + xx) * 4;
+            for (int q = 0; q < 4; q++) acc[q] += p[q];
+            cnt++;
+        }
+        for (int q = 0; q < 4; q++) out[(y * 128 + x) * 4 + q] = (unsigned char)(cnt ? acc[q] / cnt : 0);
+    }
+    stbi_image_free(img);
+    char dst[256]; snprintf(dst, sizeof dst, DIR_ "/covers/%d.rgba", k);
+    FILE *f = fopen(dst, "wb");
+    int ok = f && fwrite(out, 1, sizeof out, f) == sizeof out;
+    if (f) fclose(f);
+    L("cover %s (%dx%d) -> %s %s", src, w, h, dst, ok ? "OK" : "write failed");
+    return ok;
+}
+static void station_info(int k) {
+    snprintf(g_f[k].shown, sizeof g_f[k].shown, "%s", g_f[k].name);
+    g_f[k].cover = 0;
+    char dst[256]; snprintf(dst, sizeof dst, DIR_ "/covers/%d.rgba", k); unlink(dst);
+    for (int d = 0; d < g_f[k].nd; d++) {
+        char p[512]; FILE *f;
+        snprintf(p, sizeof p, "%s/station.txt", g_f[k].dirs[d]);
+        if ((f = fopen(p, "r"))) {
+            char l[128];
+            while (fgets(l, sizeof l, f)) {
+                size_t m = strlen(l); while (m && (l[m - 1] == '\n' || l[m - 1] == '\r' || l[m - 1] == ' ')) l[--m] = 0;
+                char *s = l; while (*s == ' ' || *s == '\t') s++;
+                if (!*s || *s == '#') continue;
+                snprintf(g_f[k].shown, sizeof g_f[k].shown, "%s", s);
+                break;
+            }
+            fclose(f);
+        }
+        static const char *const cv[] = { "cover.png", "cover.jpg", "cover.jpeg", "cover.PNG", "cover.JPG" };
+        for (int i = 0; i < 5 && !g_f[k].cover; i++) {
+            snprintf(p, sizeof p, "%s/%s", g_f[k].dirs[d], cv[i]);
+            if (!access(p, F_OK)) g_f[k].cover = cover_write(p, k);
+        }
+        if (!g_f[k].cover) {                   /* no cover.*: the first .png / .jpg / .jpeg in the folder */
+            DIR *dd = opendir(g_f[k].dirs[d]); struct dirent *e;
+            while (dd && !g_f[k].cover && (e = readdir(dd))) {
+                const char *x = strrchr(e->d_name, '.');
+                if (e->d_name[0] == '.' || !x || (strcasecmp(x, ".png") && strcasecmp(x, ".jpg") && strcasecmp(x, ".jpeg"))) continue;
+                snprintf(p, sizeof p, "%s/%s", g_f[k].dirs[d], e->d_name);
+                g_f[k].cover = cover_write(p, k);
+            }
+            if (dd) closedir(dd);
+        }
+    }
+    for (char *c = g_f[k].shown; *c; c++) if (*c == '|') *c = '/';     /* folders.txt uses | */
+}
+static void scan(const char *dir) {
+    scan_files(dir, "Custom");
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *e;
+    char names[MAXF * 2][64]; int nn = 0;
+    while ((e = readdir(d)) && nn < MAXF * 2) {
+        if (e->d_name[0] == '.' || strlen(e->d_name) >= 64) continue;
+        char p[512]; struct stat st;
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        if (stat(p, &st) || !S_ISDIR(st.st_mode)) continue;
+        snprintf(names[nn++], 64, "%s", e->d_name);
+    }
+    closedir(d);
+    for (int a = 1; a < nn; a++) for (int b = a; b > 0 && strcmp(names[b - 1], names[b]) > 0; b--) {   /* by name */
+        char t[64]; memcpy(t, names[b], 64); memcpy(names[b], names[b - 1], 64); memcpy(names[b - 1], t, 64);
+    }
+    for (int k = 0; k < nn; k++) { char p[512]; snprintf(p, sizeof p, "%s/%s", dir, names[k]); scan_files(p, names[k]); }
 }
 static int cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 /* ---- song tags (issue #146): "Artist - Title" from the file's own tags, the file name when there are none ----
@@ -273,7 +396,9 @@ static void tg_flac(FILE *f, char *ti, char *ar, size_t n) {
         if (fseek(f, (long)len, SEEK_CUR)) return;
     }
 }
+static char g_song_ti[160], g_song_ar[160];   /* the song's title and artist (artist "" = none) for the wheel label */
 static const char *title_of(const char *p, char *out, size_t n) {
+    g_song_ti[0] = g_song_ar[0] = 0;
     if (g_use_tags) {
         char ti[160] = "", ar[160] = "";
         FILE *f = fopen(p, "rb");
@@ -284,6 +409,7 @@ static const char *title_of(const char *p, char *out, size_t n) {
             fclose(f);
         }
         if (ti[0]) {
+            snprintf(g_song_ti, sizeof g_song_ti, "%s", ti); snprintf(g_song_ar, sizeof g_song_ar, "%s", ar);
             if (ar[0]) snprintf(out, n, "%s - %s", ar, ti); else snprintf(out, n, "%s", ti);
             return out;
         }
@@ -292,11 +418,20 @@ static const char *title_of(const char *p, char *out, size_t n) {
     snprintf(out, n, "%s", b ? b + 1 : p);
     char *dot = strrchr(out, '.');
     if (dot) *dot = 0;
+    snprintf(g_song_ti, sizeof g_song_ti, "%s", out);
     return out;
+}
+/* copy at most max bytes of s, never cutting a UTF-8 character, and never leaving a "~" that the game reads as a code */
+static size_t lbl_part(char *dst, size_t room, const char *s, size_t max) {
+    size_t n = strlen(s); if (n > max) { n = max; while (n && ((unsigned char)s[n] & 0xC0) == 0x80) n--; }
+    if (n >= room) n = room ? room - 1 : 0;
+    size_t k = 0; for (size_t i = 0; i < n; i++) dst[k++] = s[i] == '~' ? '-' : s[i];
+    dst[k] = 0; return k;
 }
 
 // ---------------- commands ----------------
-enum { C_NONE, C_NEXT, C_PREV, C_STOP, C_JUMP };
+enum { C_NONE, C_NEXT, C_PREV, C_STOP, C_JUMP, C_FOLDER };
+static int g_want_folder = -1;
 static int g_paused;                           // what the service was told (user pause OR auto pause)
 static int g_user_pause = 1, g_auto_pause;   /* starts Off: plays only after Radio -> On (VI-PATCH tab / resume), unless autostart=1 */
 static void apply_pause(void) {
@@ -318,6 +453,11 @@ static int do_cmd(const char *c) {
         apply_mode();
         notify("📻 mode: %s", g_mode_car ? "in vehicles" : "everywhere");
         return C_NONE;
+    }
+    if (!strncmp(c, "folder", 6)) {             /* the payload: the player tuned folder station N */
+        int k = atoi(c + 6);
+        if (k < 0 || k >= g_nf || k == g_fcur) return C_NONE;
+        g_want_folder = k; return C_FOLDER;
     }
     if (!strncmp(c, "next", 4)) return C_NEXT;
     if (!strncmp(c, "prev", 4)) return C_PREV;
@@ -701,7 +841,16 @@ static int play(const char *path, double start) {
     if (start > 0.5 && !vr_seek(d, (unsigned long long)(start * rate))) g_pos_s = start;
     g_lvl = track_gain(g_cur);
     notify("📻 %s", title_of(path, g_title, sizeof g_title));
-    if (g_inject) { snprintf(g_ri_title, sizeof g_ri_title, "%s", g_title); ri_title(); }
+    if (g_inject) {   /* wheel label lines: station (folder name with folders, else "Custom"), title, artist (if any).
+                         ~n~ = the game's line break. Kept <= 80 bytes: the payload adds the skip hint into a 128-byte label. */
+        char a[32], b[40], c[32]; size_t k;
+        lbl_part(a, sizeof a, g_nf > 1 ? g_f[g_fcur].shown : "Custom", 22);
+        lbl_part(b, sizeof b, g_song_ti, 30);
+        lbl_part(c, sizeof c, g_song_ar, 22);
+        k = (size_t)snprintf(g_ri_title, sizeof g_ri_title, "%s~n~%s", a, b);
+        if (c[0] && k < sizeof g_ri_title) snprintf(g_ri_title + k, sizeof g_ri_title - k, "~n~%s", c);
+        ri_title();
+    }
     L("playing %s (%u Hz, %u ch) at %.0f s, level %.2f", path, rate, ch, g_pos_s, g_lvl);
     static int16_t in[CHUNK * 8];
     static int16_t src[(CHUNK + 1) * 2];
@@ -786,6 +935,28 @@ int main(void) {
         for (int i = g_nt - 1; i > 0; i--) { int j = rand() % (i + 1); char *x = g_tracks[i]; g_tracks[i] = g_tracks[j]; g_tracks[j] = x; }
     }
     L("%d tracks, shuffle %d, volume %d, mode %s", g_nt, g_shuffle, g_volume, g_mode_car ? "car" : "always");
+    {   /* sorting / shuffling moved the tracks: their folder again from the path (parent "radio" = Custom) */
+        for (int t = 0; t < g_nt; t++) {
+            char d[512]; snprintf(d, sizeof d, "%s", g_tracks[t]);
+            char *sl = strrchr(d, '/'); if (sl) *sl = 0;
+            const char *pn = strrchr(d, '/'); pn = pn ? pn + 1 : d;
+            g_tf[t] = folder_of(strcmp(pn, "radio") ? pn : "Custom");
+        }
+        FILE *ff = fopen(DIR_ "/folders.txt.tmp", "w");
+        for (int k = 0; k < g_nf; k++) {
+            g_f[k].ord = malloc(sizeof(int) * (size_t)g_nt);
+            g_f[k].n = 0;
+        }
+        for (int t = 0; t < g_nt; t++) if (g_tf[t] >= 0 && g_tf[t] < g_nf && g_f[g_tf[t]].ord) g_f[g_tf[t]].ord[g_f[g_tf[t]].n++] = t;
+        if (ff) fprintf(ff, "%d\n", g_nf);
+        mkdir(DIR_ "/covers", 0777);
+        for (int k = 0; k < g_nf; k++) {
+            station_info(k);
+            L("folder %d \"%s\" (shown \"%s\", cover %s): %d songs", k, g_f[k].name, g_f[k].shown, g_f[k].cover ? "yes" : "no", g_f[k].n);
+            if (ff) fprintf(ff, "%d|%d|%d|%s\n", k, g_f[k].n, g_f[k].cover, g_f[k].shown);   /* k|songs|cover 0/1|name */
+        }
+        if (ff) { fclose(ff); rename(DIR_ "/folders.txt.tmp", DIR_ "/folders.txt"); }
+    }
     load_loudness();
 
     g_inject = access(DIR_ "/tv.txt", F_OK) != 0;   /* default: the game's own radio; tv.txt = old ShellUI TV path */
@@ -803,38 +974,50 @@ int main(void) {
     pkt(1, NULL, 0);
     apply_pause();                             /* starts Off unless autostart=1 */
 
-    int i = 0; double start = 0;
-    if (g_inject) {                            /* live broadcast: on air from a random song and point */
-        srand((unsigned)time(NULL) ^ (unsigned)getpid());
-        i = rand() % g_nt;
-        double d = track_dur(i);
-        start = d > 30 ? (rand() % 1000) / 1000.0 * (d - 20) : 0;
-        L("broadcast starts at song %d/%d, %.0f s in", i + 1, g_nt, start);
+    /* every folder starts on air at a random song and point (live broadcast) and keeps its place while another plays */
+    srand((unsigned)time(NULL) ^ (unsigned)getpid());
+    for (int k = 0; k < g_nf; k++) {
+        if (!g_f[k].n) continue;
+        g_f[k].pos = g_inject ? rand() % g_f[k].n : 0;
+        double d = track_dur(g_f[k].ord[g_f[k].pos]);
+        g_f[k].start = g_inject && d > 30 ? (rand() % 1000) / 1000.0 * (d - 20) : 0;
     }
+    g_fcur = 0;
+    while (g_fcur < g_nf - 1 && !g_f[g_fcur].n) g_fcur++;
+    L("broadcast starts in folder %d \"%s\" at song %d/%d, %.0f s in", g_fcur, g_f[g_fcur].name, g_f[g_fcur].pos + 1, g_f[g_fcur].n, g_f[g_fcur].start);
     for (;;) {
+        int fn = g_f[g_fcur].n, pos = g_f[g_fcur].pos, i = g_f[g_fcur].ord[pos];
+        double start = g_f[g_fcur].start;
+        g_f[g_fcur].start = 0;
         g_cur = i;
         int c = play(g_tracks[i], start);
-        start = 0;
         if (c == C_STOP) break;
+        if (c == C_FOLDER) {                   /* another folder station: this one keeps its place */
+            g_f[g_fcur].start = g_pos_s > (double)RI_HIGH / 48000.0 ? g_pos_s - (double)RI_HIGH / 48000.0 : 0;
+            pkt(8, NULL, 0);
+            int k = g_want_folder; g_want_folder = -1;
+            if (k >= 0 && k < g_nf && g_f[k].n) { g_fcur = k; L("folder %d \"%s\": song %d/%d at %.0f s", k, g_f[k].name, g_f[k].pos + 1, g_f[k].n, g_f[k].start); }
+            continue;
+        }
         if (c == C_JUMP) {                     /* the station moved on while nobody listened */
             double t = g_pos_s - (double)RI_HIGH / 48000.0 + g_lb_jump, total = 0;
             g_lb_jump = 0;
             pkt(8, NULL, 0);
-            for (int k = 0; k < g_nt; k++) { double d = track_dur(k); if (d > 0) total += d; }
+            for (int k = 0; k < fn; k++) { double d = track_dur(g_f[g_fcur].ord[k]); if (d > 0) total += d; }
             if (total > 1 && t > total) t = fmod(t, total);
-            for (int guard = 0; guard < g_nt * 2; guard++) {
-                double d = track_dur(i);
+            for (int guard = 0; guard < fn * 2; guard++) {
+                double d = track_dur(g_f[g_fcur].ord[pos]);
                 if (d > 0 && t < d - 1) break;
                 t -= d > 0 ? d : 0;
                 if (t < 0) t = 0;
-                i = (i + 1) % g_nt;
+                pos = (pos + 1) % fn;
             }
-            start = t;
-            L("broadcast: on air now song %d/%d at %.0f s", i + 1, g_nt, start);
+            g_f[g_fcur].pos = pos; g_f[g_fcur].start = t;
+            L("broadcast: on air now song %d/%d at %.0f s", pos + 1, fn, t);
             continue;
         }
         if (c == C_NEXT || c == C_PREV) pkt(8, NULL, 0);   // drop what is still queued of this track
-        i = c == C_PREV ? (i + g_nt - 1) % g_nt : (i + 1) % g_nt;
+        g_f[g_fcur].pos = c == C_PREV ? (pos + fn - 1) % fn : (pos + 1) % fn;
     }
     pkt(8, NULL, 0);
     pkt(3, NULL, 0);
