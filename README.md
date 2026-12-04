@@ -18,12 +18,6 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 ## Patches
 
-Most patches work with both the XML and the payload. Those marked **(payload only)** need the **VI-Patch Payload**: they are not in the XML. **(XML only)** = only in the XML.
-
-| Payload only | XML only |
-|---|---|
-| Custom radio, Unlock hidden settings, Third person FOV, Color filter | Unlock FPS |
-
 - **Unlock FPS (XML only)**: 60 FPS at 60 Hz, or 120 FPS at 120 Hz (forced on in PS Patch System settings).
 
 - **60 FPS**: removes the 30 fps cap. Needs 120 Hz forced on in PS Patch System settings.
@@ -89,11 +83,15 @@ Most patches work with both the XML and the payload. Those marked **(payload onl
   <tr><td align="center"><a href="images/color-filter/bleach.jpg"><img src="images/color-filter/bleach.jpg" width="260" alt="9 Bleach"></a><br>9 Bleach</td><td align="center"><a href="images/color-filter/cold-blue.jpg"><img src="images/color-filter/cold-blue.jpg" width="260" alt="10 Cold Blue"></a><br>10 Cold Blue</td><td align="center"><a href="images/color-filter/matrix.jpg"><img src="images/color-filter/matrix.jpg" width="260" alt="11 Matrix"></a><br>11 Matrix</td></tr>
   </table>
 
+Most patches work with both the XML and the payload. Those marked **(payload only)** need the **VI-Patch Payload**: they are not in the XML. **(XML only)** = only in the XML.
+
+| Payload only | XML only |
+|---|---|
+| Custom radio, Unlock hidden settings, Third person FOV, Color filter | Unlock FPS |
+
 ---
 
 Use either the XML or the payload, not both.
-
-VI-Patch can't run together with **ViceTuner** (HSgod's FPS unlocker / frame generation payload): both put code in the same free part of the game. Other mods that do the same are listed in `src/caves.map`.
 
 ## Run XML
 
@@ -154,7 +152,7 @@ Install and update the payload from **[PS5 Payload Manager](https://github.com/i
    ```
    https://github.com/ZiZc3/VI-Patch/releases/latest/download/payloads.json
    ```
-3. Install **VI-Patch** from the **Games** category. New versions show up as updates.
+3. Install **VI-Patch** from the **Get Payloads** category. New versions show up as updates.
 
 > [!IMPORTANT]
 > The patches are made for game version **01.002.001** and **01.002.002** only.
@@ -169,7 +167,7 @@ Install and update the payload from **[PS5 Payload Manager](https://github.com/i
 - **Criminal**: the 60 FPS patch, Unlock FPS, the frame-time fix and the PS5 Pro presets
 - **[HSgod](https://github.com/HSgod/ps5-fpsunlocker-gta6)**: research on the 30 FPS cap and the render resolution, and the 120 Hz route
 - **[OverkillLabs3](https://github.com/OverkillLabs3)**: the research and patch behind No Dark Edges
-- **[Kemerd / VIctory](https://github.com/Kemerd/VIctory-NVIDIA-RT)**: the projection method used by the FOV patch
+- **[Kemerd / Broadside-RT](https://github.com/Kemerd/Broadside-RT)**: the projection method used by the FOV patch
 - **[SoftCastleCode](https://github.com/SoftCastleCode)**: the Freecam, the no clothing fix and the Color filter, Mandy / Vicky on loaded saves
 - **[Swordpdf](https://github.com/Swordpdf/ps5-mvfg)**: the 120 Hz timing used by the payload
 - **[mackron / dr_libs](https://github.com/mackron/dr_libs)** and **Sean Barrett / stb_vorbis**: the MP3, FLAC, WAV and OGG decoders of Custom radio (public domain)
