@@ -1486,23 +1486,71 @@ static void rc_tick(void) {
 #define PAD0_HELD 0xE063660u
 static uint32_t g_pad_last;
 /* R2 / L2 with the radio wheel open on Custom = next / previous song (the wheel's own L1 / R1 change station). From
-   lowbit's viradio (PR #122, live-checked there): pad held R2 0x2, L2 0x1; wheel open = byte 0xADB71AC bit 0x04 (radio /
-   weapon wheel slow time; slow-motion abilities set it too) AND the game clock (u32 ms 0xAD9857C) running at 0.04..0.2 x
-   real time (the wheel slows the game to 1/10); Custom highlighted = the radio is tuned to it (the wheel retunes while
-   moving): [radio+0xF68] == Custom, radio on (+0x1008 == 1) with a playing emitter (+0xF90), game not paused
-   (0xADB71AD == 0). Press edge only; R2 / L2 (gas / brake in cars) do nothing outside that. Game-audio Custom only. */
+   lowbit's viradio (PR #122, live-checked there): pad held R2 0x2, L2 0x1. Radio wheel open (issue #139, by lowbit, PR #174:
+   the weapon wheel and slow-motion abilities set the same slow time bit 0x04 of 0xADB71AC, so R2 / L2 / L3 acted there
+   too): bit 0x04 AND the radio wheel's own station callback is registered on the radio (radio_wheel_open, below). Custom
+   highlighted: the wheel's newest entry is Custom's (wheel_custom_entry, below); and the radio is tuned to it:
+   [radio+0xF68] == Custom, radio on (+0x1008 == 1) with a playing emitter (+0xF90), game not paused (0xADB71AD == 0).
+   Press edge only; R2 / L2 (gas / brake in cars) do nothing outside that. Game-audio Custom only. */
 #define RVA_TIMEFLAGS 0xADB71ACu
-#define RVA_GAME_MS   0xAD9857Cu
+/* Radio wheel open (lowbit, PR #174, console 2026-12-04). Scripts register station callbacks on the radio with native
+   0x6ACC3C0: radio object +0xD78 is their list (+0x10 u32 capacity, +0x14 u32 count, +0x18 entries), an entry is
+   {vtable, +0x8 i32 kind (1), +0xC u32 script thread, +0x10 u32 function handle, +0x14 i32 registration id}. The radio
+   wheel's script registers its callback in the frame the wheel opens and removes it in the frame it closes (all tabs,
+   cars and on foot); none in the weapon wheel, the phone, the pause menu or the map. The entry must be the wheel's: its
+   function handle (0x80000000 | heap << 28 | index << 4 | type, resolved like the game's 0x45A2A70: the heap's context is
+   one of the three at 0xABC28B8 with +0x17E8 == heap, its handle table of that type {u64 base, u32 capacity, u32 stride}
+   at +0x15A8 + type * 0x40, the slot's low 56 bits point to the object) names a script delegate: +0x8 type descriptor
+   0xA2AD150, +0x10 0, +0x18 u32 function reference = 0x0010A92E for the radio wheel. The registration id is remembered
+   while the wheel stays open. Read only; any read that fails or does not fit = not the radio wheel. */
+#define RO_CALLBACKS  0xD88u                  /* radio object: station callback list, {u32 capacity, u32 count, u64 entries} */
+#define RW_CB_VT      0xA2EE5A8u              /* vtable of a callback entry */
+#define RW_CB_FN      0x0010A92Eu             /* function reference of the radio wheel script's station callback */
+#define SCR_HEAPS     0xABC28B8u              /* the three script heap contexts */
+#define SCR_DELEGATE  0xA2AD150u              /* type descriptor of a script delegate */
+static uint32_t g_rw_cb;                      /* registration id of the radio wheel's callback while it is open; 0 = closed */
+static int g_rw_note;                         /* log lines written this game: 1 = wheel found, 2 = another script's callback */
+static uint32_t cb_function(uint32_t h) {     /* the script function a callback's handle runs; 0 = none / not read */
+    uint64_t ctx[3] = {0}, slot = 0, d[4] = {0}; uint32_t heap = 0, idx = (h >> 4) & 0xFFFF;
+    struct { uint64_t base; uint32_t cap, stride; } t = {0};
+    if (!(h & 0x80000000u) || rc_rd(g_base + SCR_HEAPS, ctx, sizeof ctx)) return 0;
+    for (int i = 0; i < 3; i++) {
+        if (!ctx[i] || rc_rd(ctx[i] + 0x17E8, &heap, 4) || heap != ((h >> 28) & 7)) continue;
+        if (rc_rd(ctx[i] + 0x15A8 + (h & 0xF) * 0x40ull, &t, sizeof t) || !t.base || t.stride != 8 || idx >= t.cap ||
+            rc_rd(t.base + idx * 8ull, &slot, 8)) return 0;
+        slot &= 0x00FFFFFFFFFFFFFFull;
+        if (!slot || rc_rd(slot, d, sizeof d) || d[1] != g_base + SCR_DELEGATE || d[2]) return 0;
+        return (uint32_t)d[3];
+    }
+    return 0;
+}
+static int radio_wheel_open(uint64_t ro) {
+    struct { uint32_t cap, count; uint64_t arr; } l = {0};
+    struct { uint64_t vt; int32_t kind; uint32_t thread, fn, id; } e;
+    uint64_t ent[16];
+    if (rc_rd(ro + RO_CALLBACKS, &l, sizeof l) || !l.count || l.count > 16 || l.count > l.cap || !l.arr || rc_rd(l.arr, ent, l.count * 8ull)) return 0;
+    for (uint32_t i = 0; i < l.count; i++) {
+        if (!ent[i] || rc_rd(ent[i], &e, sizeof e) || e.vt != g_base + RW_CB_VT || e.kind != 1 || !e.id) continue;
+        if (e.id == g_rw_cb) return 1;
+        uint32_t fn = cb_function(e.fn);
+        if (fn == RW_CB_FN) {
+            if (!(g_rw_note & 1)) { g_rw_note |= 1; lg("Radio: radio wheel open: its station callback is registered (id %u, function %08x)", e.id, fn); }
+            g_rw_cb = e.id; return 1;
+        }
+        if (!(g_rw_note & 2)) { g_rw_note |= 2; lg("Radio: station callback %u is not the radio wheel's (function %08x, handle %08x): left out", e.id, fn, e.fn); }
+    }
+    return 0;
+}
 static uint64_t g_ri_st;                      /* the unlocked Custom station (radio inject, set in ri_unlock) */
+static int g_rw_entry = -1;                   /* the radio wheel's highlighted entry; -1 = wheel closed / not known yet */
+static int wheel_custom_entry(void);
 static int wheel_on_custom(void) {
-    static uint32_t ms0; static int64_t t0; static float rate = 1;
-    uint32_t ms = 0; uint8_t tf[2] = {0}; int64_t now = now_ms();
-    if (rc_rd(g_base + RVA_GAME_MS, &ms, 4) || rc_rd(g_base + RVA_TIMEFLAGS, tf, 2)) return 0;
-    if (!t0 || now - t0 >= 250) { if (t0 && now > t0) rate = (float)(uint32_t)(ms - ms0) / (float)(now - t0); t0 = now; ms0 = ms; }
-    if (!g_ri_st || !(tf[0] & 0x04) || tf[1] || !(rate > 0.04f && rate < 0.2f)) return 0;
-    uint64_t ro = 0, cur = 0, em = 0; uint8_t on = 0;
-    if (rc_rd(g_base + 0xDCEC6C0u, &ro, 8) || !ro || rc_rd(ro + 0xF68, &cur, 8) || rc_rd(ro + 0xF90, &em, 8) || rc_rd(ro + 0x1008, &on, 1)) return 0;
-    return cur == g_ri_st && on == 1 && em;
+    uint8_t tf[2] = {0}, on = 0; uint64_t ro = 0, cur = 0, em = 0;
+    if (!g_ri_st || rc_rd(g_base + RVA_TIMEFLAGS, tf, 2) || !(tf[0] & 0x04) || tf[1] || rc_rd(g_base + 0xDCEC6C0u, &ro, 8) || !ro ||
+        !radio_wheel_open(ro)) { g_rw_entry = -1; g_rw_cb = 0; return 0; }
+    int hl = wheel_custom_entry();            /* every poll while open: it follows the wheel's events */
+    if (rc_rd(ro + 0xF68, &cur, 8) || rc_rd(ro + 0xF90, &em, 8) || rc_rd(ro + 0x1008, &on, 1)) return 0;
+    return hl && cur == g_ri_st && on == 1 && em;
 }
 /* folders in Custom (issues #131 / #149): state shared by rc_pad and the icon code below */
 #define FIC_MAX 16
@@ -1520,7 +1568,8 @@ static void rc_pad(void) {
     if (rc_rd(g_base + PAD0_HELD, &h, 4)) return;
     static int64_t wheel_seen;
     int64_t now = now_ms();
-    if (wheel_on_custom()) wheel_seen = now;
+    int open = wheel_on_custom();             /* the radio wheel itself, not the weapon wheel (#174) */
+    if (open) wheel_seen = now;
     int in_wheel = wheel_seen && now - wheel_seen <= 300;
     /* L3 with the wheel open on Custom = next folder, wrapping round (folders in Custom, issues #131 / #149). User
        2026-12-04: the wheel is held open with D-pad Left, so R3 there = R3 + Left = Freecam; L3 instead. The L3 + D-pad
@@ -1549,10 +1598,10 @@ static void rc_pad(void) {
        counts if the wheel was open on Custom within the last 300 ms. A press = one trigger held 2 polls OR a quick tap
        (one trigger for 1 poll, then released). After a skip both triggers must be up for 150 ms (analog flicker gave
        prev + next pairs), plus 400 ms between skips. */
-    static uint32_t trig; static int trig_n, trig_done; static int64_t trig_lock, trig_up;
+    static uint32_t trig; static int trig_n, trig_done, trig_in; static int64_t trig_lock, trig_up;
     uint32_t t = h & 3; int fire = 0; uint32_t which = 0;
     if (t == 1 || t == 2) {
-        if (t == trig) trig_n++; else { trig = t; trig_n = 1; }
+        if (t == trig) trig_n++; else { trig = t; trig_n = 1; trig_in = open; }   /* #174: the press began in the radio wheel */
         trig_up = 0;
         if (trig_n == 2 && !trig_done) { fire = 1; which = t; }
     } else {
@@ -1560,7 +1609,7 @@ static void rc_pad(void) {
         if (!t) { if (!trig_up) trig_up = now; if (now - trig_up >= 150) trig_done = 0; } else trig_up = 0;
         trig = 0; trig_n = 0;
     }
-    if (fire && now >= trig_lock && wheel_seen && now - wheel_seen <= 300) {
+    if (fire && now >= trig_lock && trig_in) {
         int r2 = which == 2;
         player_cmd(r2 ? "next" : "prev");
         trig_lock = now + 400; trig_done = 1;
@@ -1910,6 +1959,33 @@ static int lv_stations(uint64_t *st, uint32_t *wheel) {
     for (uint32_t i = 0; i < *wheel; i++) if (st[i] == g_ri_st) return (int)i;
     return -1;
 }
+/* #139 (lowbit, PR #174): Custom highlighted in the radio wheel, from the wheel's own events in its queue. Opening the
+   wheel queues {tab, entry}, a tab change {tab, entry}, L1 / R1 {entry}: LV_SELECT events with list low half 0x77D5B725
+   (tab) or LV_LIST (entry; on the RADIO tab its index in the station list +0x40). The ring keeps only the last cap events,
+   and other events (X = radio on / off, the weapon wheel) push ours out, so every poll applies the whole ring oldest to
+   newest on top of the last result: a tab event clears the entry, an entry event sets it. Cleared while the wheel is
+   closed. */
+#define RW_TAB 0x77D5B725u
+static int wheel_custom_entry(void) {
+    lv_q q; lv_ev ev[64]; uint64_t st[64]; uint32_t wheel = 0;
+    if (lv_queue(&q) && !rc_rd(q.ring, ev, q.cap * sizeof ev[0]))
+        for (uint32_t k = 0; k < q.cap; k++) {
+            const lv_ev *e = &ev[(q.head + q.count + k) % q.cap];
+            if (e->id != LV_SELECT) continue;
+            if ((uint32_t)e->list == RW_TAB) g_rw_entry = -1;
+            else if ((uint32_t)e->list == LV_LIST) g_rw_entry = (int)e->index;
+        }
+    int idx = lv_stations(st, &wheel);
+    return idx >= 0 && g_rw_entry == idx;
+}
+/* newest station selection in the ring (an X press queues 0xB841988C after it: lowbit, PR #175); 0 = found */
+static int lv_last_sel(const lv_q *q, lv_ev *out) {
+    for (uint32_t k = 1; k <= q->cap; k++) {
+        lv_ev e; if (rc_rd(q->ring + (uint64_t)((q->tail + q->cap - k) % q->cap) * sizeof e, &e, sizeof e)) return -1;
+        if (e.id == LV_SELECT && (uint32_t)e.list == LV_LIST) { *out = e; return 0; }
+    }
+    return -1;
+}
 static uint64_t lv_cur(void) { uint64_t ro = 0, c = 0; if (rc_rd(g_base + 0xDCEC6C0u, &ro, 8) || !ro || rc_rd(ro + 0xF68, &c, 8)) return 0; return c; }
 /* one event into the EMPTY queue at head: 0 = ours is in (pending or taken), -1 = nothing done, -2 = the wheel pushed too */
 static int lv_put(uint32_t index, uint32_t head, uint32_t cap) {
@@ -1985,7 +2061,7 @@ static void lv_tick(void) {
         }
         if (!strcmp(g_lbl_last, g_lv.done_for)) { g_lv_req = 0; return; }
         int idx = lv_stations(st, &wheel);
-        if (idx < 0 || rc_rd(q.ring + (uint64_t)((q.tail + q.cap - 1) % q.cap) * sizeof last, &last, sizeof last)) { g_lv_req = 0; return; }
+        if (idx < 0 || lv_last_sel(&q, &last)) { g_lv_req = 0; return; }
         if (last.id != LV_SELECT || (uint32_t)last.list != LV_LIST || last.index != (uint32_t)idx) {
             lg("Radio live label: wheel's last event %08x idx %u list %016llx is not Custom (%d): no hop",
                last.id, last.index, (unsigned long long)last.list, idx);
@@ -2043,7 +2119,7 @@ static void lv_tick(void) {
     if (q.count) { if (now - g_lv.t > 3000) lv_fail("verify: the queue stays busy"); return; }
     if (now - g_lv.t < 300) return;
     lv_stations(st, &wheel);
-    if (!wheel || rc_rd(q.ring + (uint64_t)((q.tail + cap - 1) % cap) * sizeof last, &last, sizeof last)) { lv_fail("verify: read failed"); return; }
+    if (!wheel || lv_last_sel(&q, &last)) { lv_fail("verify: no radio selection in the queue"); return; }
     if (last.id != LV_SELECT || last.list != g_lv.list || last.index >= wheel) { lv_fail("verify: last event is not a radio selection (no heal)"); return; }
     if (cur == st[last.index]) { lg("Radio live label: verified, radio on the wheel's selection %u", last.index); g_lv.stage = 0; return; }
     if (now - g_lv.t < 1000) return;              /* a retune can take a moment */
@@ -2661,7 +2737,7 @@ static void game_loop(pid_t pid, uint64_t base, const struct pgroup *fovg) {
     int64_t cave_at = 0;
     g_pid = pid; g_base = base; g_game = 1; g_cave = 0; g_mem_t = g_mem_p = 0; g_own_last = 0xffffffffu; memset(g_tog_last, 0xff, sizeof g_tog_last); g_uw_last = -1; g_mb_on = -1; g_mb_saved = 0; g_hz_state = 0; g_hz_nre = 0; g_pad_state = 0; g_hz_arms = 0; g_rows_reset = 0; g_wx_last = 0; g_td_last = 0; g_sn_last = 0; g_fc_init = 0; g_gy_init = 0;
     g_gyr_last = -1; g_fpfov_last = -1; g_rv_last = -1;   /* new game: the rows start empty, put the saved values back */
-    g_rc_state = 0; g_rc_stable = 0; g_rc_obj = 0; g_rc_play = 0; g_rc_cap = 0; g_ri = 0; g_ri_target = 0xFFFF; g_ri_st = 0; g_ri_blank = 0; g_lbl_obj = 0; g_lbl_orig = 0; g_lbl_last[0] = 0; g_lbl_pre = 0; g_lbl_on = 0; g_ic = 0; g_ic_tex = 0; g_ic_orig = 0; g_ic_slot = 0; g_ic_img = 0; g_ri_iconkey = 0; g_ip = 0; g_fic_n = 1; g_fic_i = 0; g_fold = 0; g_ip_pinned = 0; memset(g_fic_tex, 0, sizeof g_fic_tex); memset(g_fic_img, 0, sizeof g_fic_img); memset(g_fic_ui, 0, sizeof g_fic_ui);
+    g_rc_state = 0; g_rc_stable = 0; g_rc_obj = 0; g_rc_play = 0; g_rc_cap = 0; g_ri = 0; g_ri_target = 0xFFFF; g_ri_st = 0; g_rw_cb = 0; g_rw_note = 0; g_rw_entry = -1; g_ri_blank = 0; g_lbl_obj = 0; g_lbl_orig = 0; g_lbl_last[0] = 0; g_lbl_pre = 0; g_lbl_on = 0; g_ic = 0; g_ic_tex = 0; g_ic_orig = 0; g_ic_slot = 0; g_ic_img = 0; g_ri_iconkey = 0; g_ip = 0; g_fic_n = 1; g_fic_i = 0; g_fold = 0; g_ip_pinned = 0; memset(g_fic_tex, 0, sizeof g_fic_tex); memset(g_fic_img, 0, sizeof g_fic_img); memset(g_fic_ui, 0, sizeof g_fic_ui);
     lv_reset(); memset(g_rbm, 0, sizeof g_rbm); g_rbm_dirty = 1; g_lv_mute = 0xFFFF; g_lv_blankhop = 0;
     cf_reset();
     for (;;) {

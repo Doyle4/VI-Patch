@@ -24,6 +24,7 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include "decoders.h"
+#include "resample.h"                           /* band-limited resampler (lowbit, PR #173) */
 #include "../svc/vr_inject.h"
 #include "onion/proc_dmap.h"
 
@@ -853,28 +854,17 @@ static int play(const char *path, double start) {
     }
     L("playing %s (%u Hz, %u ch) at %.0f s, level %.2f", path, rate, ch, g_pos_s, g_lvl);
     static int16_t in[CHUNK * 8];
-    static int16_t src[(CHUNK + 1) * 2];
     static int16_t out[PKT * 2];
     static float outf[PKT * 2];
-    double step = rate / 48000.0, pos = 0;
-    int k = 0, have_last = 0, cmd = C_NONE;
-    for (;;) {
+    rs_t rs;                                     // to 48 kHz (resample.h, lowbit PR #173; was linear interpolation)
+    if (rs_open(&rs, rate, CHUNK)) { L("cannot play %u Hz", rate); vr_close(d); return C_NONE; }
+    int k = 0, end = 0, cmd = C_NONE;
+    while (!end) {
         long got = vr_read(d, in, CHUNK);
-        if (got <= 0) break;
-        // src[0] = last frame of the previous chunk, src[1..got] = this chunk, as stereo
-        if (!have_last) { src[0] = 0; src[1] = 0; }
-        for (long i = 0; i < got; i++) {
-            int l = in[i * ch], r = ch > 1 ? in[i * ch + 1] : l;
-            src[2 * (i + 1)] = (int16_t)l;
-            src[2 * (i + 1) + 1] = (int16_t)r;
-        }
-        if (!have_last) { src[0] = src[2]; src[1] = src[3]; have_last = 1; }
-        for (; pos < (double)got; pos += step) {             // linear resample to 48 kHz
-            int i = (int)pos;
-            double f = pos - i;
-            outf[2 * k] = (float)((1 - f) * src[2 * i] + f * src[2 * i + 2]);
-            outf[2 * k + 1] = (float)((1 - f) * src[2 * i + 1] + f * src[2 * i + 3]);
-            if (++k == PKT) {
+        if (got > 0) rs_push(&rs, in, got, ch);
+        else { rs_flush(&rs); end = 1; }
+        for (int n; (n = rs_pull(&rs, outf + 2 * k, PKT - k)) > 0;) {
+            if ((k += n) == PKT) {
                 if ((cmd = wait_room())) goto done;
                 /* level (glides to the measured value) and a peak limiter: never above 30000 */
                 float g0 = g_lvl, g1 = g_lvl + (track_gain(g_cur) - g_lvl) * 0.02f, peak = 0;
@@ -890,15 +880,13 @@ static int play(const char *path, double start) {
                 k = 0;
             }
         }
-        pos -= (double)got;
-        src[0] = src[2 * got];
-        src[1] = src[2 * got + 1];
     }
     if (k) {
         for (int j = 0; j < k * 2; j++) { float v = outf[j] * g_lvl * g_lim; out[j] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
         pkt(2, out, k * 4);
     }
 done:
+    rs_close(&rs);
     vr_close(d);
     return cmd;
 }

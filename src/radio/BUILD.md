@@ -4,7 +4,7 @@
 
 | Header | ELF | Size | FNV-1a 32 |
 |---|---|---|---|
-| `vi_radio_elf.h` | `vi-radio.elf` (player: playlist, decoders, speaker service) | 477,192 B | `f6477742` |
+| `vi_radio_elf.h` | `vi-radio.elf` (player: playlist, decoders, speaker service) | 559,144 B | `867b40d9` |
 | `radiocustom_elf.h` | `radiocustom.elf` (Custom station) | 145,216 B | `cfc4edac` |
 
 `python3 fnv.py --header vi_radio_elf.h radiocustom_elf.h` prints these numbers; the payload log shows the same value when it starts the player.
