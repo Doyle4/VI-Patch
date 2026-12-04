@@ -13,10 +13,13 @@ a moved range follow it, everything else (game code / data) keeps its absolute a
 their own (state the code only points at) are re-aimed too. Prints the new pline entries.
 
 Safety checks (any failure = exit 1, nothing printed):
-  - every code line disassembles linearly to its exact end, no invalid bytes
+  - every code line disassembles linearly to its exact end, no invalid bytes (zero padding after a final ret / jmp
+    is allowed)
   - every branch into moved code lands on an instruction start of the old code
   - the new displacement fits its field (rel8 / disp32)
-  - data lines contain no 8-byte value that looks like an eboot address (that would need a fix by hand)
+  - moved data lines contain no 8-byte value that looks like an eboot address (that would need a fix by hand)
+Aligned 8-byte pointers (RVA or VA) in data lines that point into moved code are re-aimed too, and must land on an
+instruction start.
 """
 import re
 import sys
@@ -26,6 +29,7 @@ from capstone.x86 import X86_REG_RIP
 
 TEXT = (0x8F692DC, 0x8F6C000)
 BSS = (0xE7C54E8, 0xE7C8000)
+OWN = 0xE800000            # the payload's own memory block (vipatch.c OWN_RVA): code
 BRANCH = {"call", "jmp", "jrcxz", "jecxz", "loop", "loope", "loopne"}
 
 
@@ -82,7 +86,7 @@ def main():
             die(f"blob {name} at {a:#x} overlaps another segment")
         segs.append(dict(start=a, end=a + len(b), bytes=bytearray(b), parts=[len(b)], origs=["00" * len(b)], name=name))
     for s in segs:
-        code = not (BSS[0] <= s["start"] < BSS[1])
+        code = not (TEXT[1] <= s["start"] < OWN)   # eboot data / bss segments (game tables, our state) are data
         s["code"] = code
         if moved(s["start"]) != moved(s["end"] - 1):
             die(f"segment {s['start']:#x}..{s['end']:#x} is only partly inside a moved range")
@@ -93,16 +97,17 @@ def main():
     for s in segs:
         if not s["code"]:
             continue
-        pos = 0
+        pos, last = 0, None
         for ins in md.disasm(bytes(s["bytes"]), s["start"]):
             starts.add(ins.address)
-            pos = ins.address + ins.size - s["start"]
+            pos, last = ins.address + ins.size - s["start"], ins.mnemonic
             for op in ins.operands:
                 if op.type == CS_OP_MEM and op.mem.base == X86_REG_RIP:
                     fixes.append((s, ins, ins.address + ins.size + op.mem.disp, ins.disp_offset, ins.disp_size))
                 elif op.type == CS_OP_IMM and (ins.mnemonic in BRANCH or ins.mnemonic.startswith("j")):
                     fixes.append((s, ins, op.imm, ins.imm_offset, ins.imm_size))
-        if pos != len(s["bytes"]):
+        tail = bytes(s["bytes"][pos:])
+        if pos != len(s["bytes"]) and not (last in ("ret", "jmp") and not tail.strip(b"\0")):
             die(f"code {s['start']:#x}: linear disassembly stops at +{pos:#x} of {len(s['bytes']):#x}")
 
     seg_moved = {id(s): moved(s["start"]) for s in segs}
@@ -123,17 +128,28 @@ def main():
         out[id(s)][o:o + size] = new_disp.to_bytes(size, "little", signed=True)
         n_fix += 1
 
+    n_ptr = 0
     for s in segs:
         if s["code"]:
             continue
         b = bytes(s["bytes"])
         for i in range(0, len(b) - 7, 4):
             v = int.from_bytes(b[i:i + 8], "little")
-            if 0x400000 <= v < 0x10400000 and v & 0xFFFFFFFF00000000 == 0 and v > 0x1000000:
+            if seg_moved[id(s)] and 0x1000000 < v < 0x10400000:
                 die(f"data {s['start'] + i:#x}: {v:#x} looks like an eboot address, fix it by hand")
+            if not (moved(v) or moved(v - 0x400000)):
+                continue
+            if i % 8:
+                die(f"data {s['start'] + i:#x}: {v:#x} points into a moved range (unaligned), fix it by hand")
+            # an absolute pointer (RVA or VA = RVA + 0x400000) in game data / state into moved code: it follows the move
+            va = 0x400000 if not moved(v) else 0
+            if v - va not in starts:
+                die(f"data {s['start'] + i:#x}: {v:#x} points into moved code but not at an instruction start")
+            out[id(s)][i:i + 8] = (remap(v - va) + va).to_bytes(8, "little")
+            n_ptr += 1
 
     shown = [a if "@" not in a else a.split("=")[0] + "=..." for a in sys.argv[1:]]
-    print(f"/* relocate_cave.py {' '.join(shown)}: {n_fix} displacement(s) re-aimed */")
+    print(f"/* relocate_cave.py {' '.join(shown)}: {n_fix} displacement(s), {n_ptr} data pointer(s) re-aimed */")
     for s in segs:
         a, b = s["start"], bytes(out[id(s)])
         if "name" in s:
