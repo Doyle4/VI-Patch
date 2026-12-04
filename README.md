@@ -145,6 +145,17 @@ You need a PS5 with **[PS Patch System](https://github.com/illusionyy/ps-patch-s
 > FOV=1
 > ```
 
+### Payload Manager
+
+Install and update the payload from **[PS5 Payload Manager](https://github.com/itsPLK/ps5-payload-manager)**:
+
+1. Go to **Settings** → **Manage Sources** → **Add Source**.
+2. Paste this URL and press **Add**:
+   ```
+   https://github.com/ZiZc3/VI-Patch/releases/latest/download/payloads.json
+   ```
+3. Install **VI-Patch** from the **Games** category. New versions show up as updates.
+
 > [!IMPORTANT]
 > The patches are made for game version **01.002.001** and **01.002.002** only.
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# ri.c -> ri.bin (radio inject code that runs in the game, own memory block 0xE802800; station bitmap 0xE802C00) -> ../ri_cave.h
+# ri.c -> ri.bin (radio inject code that runs in the game, 0x8F6B9A0) -> ../ri_cave.h
 set -e
 cd "$(dirname "$0")"
 gcc -Os -ffreestanding -fpie -fvisibility=hidden -mno-red-zone -fno-asynchronous-unwind-tables -fno-stack-protector -fno-builtin -fno-math-errno -fno-jump-tables -fno-tree-vectorize -mno-avx -fcf-protection=none -c ri.c -o ri.o

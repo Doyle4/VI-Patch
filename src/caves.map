@@ -90,3 +90,4 @@ own    | 0xE802300 | 0xE8023C0   | Custom radio           |          | one-shot 
 own    | 0xE802400 | 0xE802440   | Custom radio           |          | "no song line" cave RI_BLANK v2 37 B + hop station ptr RI_BLANK_HOP 0xE802438 (1.9.1: 0x8F6AFE0)
 own    | 0xE802800 | 0xE802C00   | Custom radio           |          | radiomulti/cave ri.c v2 radio inject, 630 B used (1.9.1: 0x8F6B9A0)
 own    | 0xE802C00 | 0xE802C80   | Custom radio           |          | station bitmap RIBM (1024 sound ids get our music: folder stations, live label hop; ri.c v2)
+own    | 0xE802D00 | 0xE802F40   | Custom radio           |          | iconpick v2 (runs/iconhold): code 0x73 B, data +0x80, 16 entries {grc, img, uitex} at +0xC0
