@@ -64,7 +64,7 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 - **Gore dead bodies**: dead bodies can now lose limbs and the head when you shoot them.
 
-- **Dismemberment**: every hit on a limb or the head has at least a 25% or 50% chance to cut it off, or cuts it off with one shot (100%), whole arms and legs too. In the payload it is the **Dismemberment** slider (0-100) in the **VI-PATCH** tab → **Gore**.
+- **Dismemberment**: shoot off heads, arms and legs. Pick how often: 25%, 50% or 100% (100% = one shot). In the payload it is the **Dismemberment** slider (0-100) in the **VI-PATCH** tab → **Gore**.
 
 - **No Vignette**: no dark corners when you drive fast or aim.
 
