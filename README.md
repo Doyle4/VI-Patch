@@ -146,6 +146,7 @@ You need a PS5 with **[PS Patch System](https://github.com/illusionyy/ps-patch-s
 > Mandy replaces Lucia=0
 > Vicky replaces Lucia=0
 > Close game fix=0
+> Gore dead bodies=0
 > Uncensored=0
 > PS5 preset on PS5 Pro with PSSR=0
 > PS5 preset on PS5 Pro with TAA=0
