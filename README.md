@@ -62,6 +62,10 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 - **Gyro aim**: aim by moving your controller. Hold **L2** in third person, first person and when aiming down sights (**R3** while aiming in first person). In the payload it is the **Gyro Aim** row in the **VI-PATCH** tab (off by default). The **Camera** tab has separate **Gyro Sensitivity X** and **Gyro Sensitivity Y** sliders for the left/right and up/down sensitivity.
 
+- **Gore dead bodies**: dead bodies can now lose limbs and the head when you shoot them. In the payload it is a row in the **VI-PATCH** tab → **Gore**.
+
+- **Dismemberment**: every hit on a limb or the head has at least a 25% or 50% chance to cut it off, or cuts it off with one shot (100%), whole arms and legs too. In the payload it is the **Dismemberment** slider (0-100) in the **VI-PATCH** tab → **Gore**.
+
 - **No Vignette**: no dark corners when you drive fast or aim.
 
 - **No Dark Edges**: removes the darkening at the top, bottom and sides of the screen.
