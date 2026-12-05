@@ -62,7 +62,7 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 
 - **Gyro aim**: aim by moving your controller. Hold **L2** in third person, first person and when aiming down sights (**R3** while aiming in first person). In the payload it is the **Gyro Aim** row in the **VI-PATCH** tab (off by default). The **Camera** tab has separate **Gyro Sensitivity X** and **Gyro Sensitivity Y** sliders for the left/right and up/down sensitivity.
 
-- **Gore dead bodies**: dead bodies can now lose limbs and the head when you shoot them.
+- **Gore dead bodies**: now you can shoot off heads, arms and legs of dead bodies too.
 
 - **Dismemberment**: shoot off heads, arms and legs. Pick how often: 25%, 50% or 100% (100% = one shot). In the payload it is the **Dismemberment** slider (0-100) in the **VI-PATCH** tab → **Gore**.
 
