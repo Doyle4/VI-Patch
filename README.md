@@ -51,10 +51,10 @@ VI-Patch is a set of patches for Grand Theft Auto VI. Use them with [PS Patch Sy
 - **Custom radio (payload only)**: a new **Custom** station in the radio wheel that plays **your own music**. Put **MP3, FLAC, OGG or WAV** files in `/data/vi-patch/radio/` or in a folder called `radio` on a USB drive. In a car, open the radio wheel and pick **Custom** (the [VI icon](https://github.com/ZiZc3/VI-Patch/blob/main/src/icon/custom-icon-flat.png)).
   - **Folders:** make folders inside `radio`, one per playlist (up to 16). Each one shows its own name and picture in the wheel (put a `cover.png` or `cover.jpg` in the folder).
   - **Controls:** **R2 / L2** (wheel open) = next / previous song · **L3** (wheel open) = next folder · **L3 + D-pad Right / Left** = next / previous song anytime.
-
-- **Unlock hidden settings (payload only)**: shows the settings game hide in the menu. **Camera → First Person** field of view and in vehicles, head bob, camera auto level, first person in cover / vehicles / ragdoll, hood camera, underwater and **Controller → First Person Aim and Look** first-person look and aim sensitivity and acceleration, plus mouse settings.
 > [!NOTE]
 > **Custom radio** needs Unlock hidden settings = 1 to show song names, folder names and covers in the radio wheel.
+
+- **Unlock hidden settings (payload only)**: shows the settings game hide in the menu. **Camera → First Person** field of view and in vehicles, head bob, camera auto level, first person in cover / vehicles / ragdoll, hood camera, underwater and **Controller → First Person Aim and Look** first-person look and aim sensitivity and acceleration, plus mouse settings.
 
 - **Third person FOV (payload only)**: a wider or closer third-person view, set in `/data/vi-patch/fov.txt` and can be changed while you play.
 
