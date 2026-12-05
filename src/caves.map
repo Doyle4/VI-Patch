@@ -34,6 +34,9 @@ text   | 0x8F6A270 | 0x8F6A39E   | FOV                    |          | asm/fov.a
 text   | 0x8F6A39E | 0x8F6A3F6   | No clothing            |          |
 text   | 0x8F6A400 | 0x8F6A5FA   | Weather fix            |          |
 text   | 0x8F6A600 | 0x8F6A940   | Gyro aim               |          | XML build (gyro/xml .text, 820 B used); the payload gyro is in "own"
+text   | 0x8F6AB60 | 0x8F6AB89   | Dismemberment 25%      | dism     | asm/gore_dm_xml.asm (IMM 0.25), XML only
+text   | 0x8F6AB60 | 0x8F6AB89   | Dismemberment 50%      | dism     | asm/gore_dm_xml.asm (IMM 0.5), XML only
+text   | 0x8F6AB60 | 0x8F6AB89   | Dismemberment 100%     | dism     | asm/gore_dm_xml.asm (IMM 1.0), XML only
 text   | 0x8F6AC00 | 0x8F6AD1E   | Mandy replaces Lucia   | charswap | asm/swapstream.asm
 text   | 0x8F6AC00 | 0x8F6AD1E   | Vicky replaces Lucia   | charswap | asm/swapstream.asm
 text   | 0x8F6AE00 | 0x8F6AE6D   | No clothing            |          |
@@ -58,16 +61,17 @@ text   | 0x8F69300 | 0x8F6A7B0   | CheatRunner            | ext      | per ViceT
 text   | 0x8F692DC | 0x8F6C000   | GTA VI TR              | ext      | Turkish language payload (issue #133): needs the whole area zero, blob at 0x8F69300
 #
 bss    | 0xE7C5500 | 0xE7C5518   | Own block loader       |          | {u64 mmap, u32 req, u32 prot, u64 result}
+bss    | 0xE7C5600 | 0xE7C56D0   | Unlock hidden settings |          | row blocks 21-22 (Gore Dead Bodies, Dismemberment; 1.9.4)
 bss    | 0xE7C6000 | 0xE7C6B00   | Custom radio           |          | clone station (0x670) + asset copy (+0x700, up to 0x400)
 bss    | 0xE7C6B00 | 0xE7C6C10   | Gyro aim               |          | XML build state (gyro/xml) (no constants: its link.ld asserts an empty .rodata)
 bss    | 0xE7C6CC0 | 0xE7C6F60   | Custom radio           |          | song text, labels A/B, inject state, icon, counters
 bss    | 0xE7C7020 | 0xE7C70F0   | Unlock hidden settings |          | row blocks 17-18 (No Camera Shake, Gyro Sensitivity Y)
 bss    | 0xE7C7180 | 0xE7C71C0   | Custom radio           |          | name capture result (ptr, hits, 0x30 copy)
 bss    | 0xE7C7200 | 0xE7C7210   | Unlock hidden settings |          |
-bss    | 0xE7C72C0 | 0xE7C7370   | Unlock hidden settings |          | ROWTAB (21 rows + 0)
+bss    | 0xE7C72C0 | 0xE7C7380   | Unlock hidden settings |          | ROWTAB (23 rows + 0)
 bss    | 0xE7C7380 | 0xE7C7450   | Unlock hidden settings |          | row blocks 19-20 (Gyro Invert X / Y)
 bss    | 0xE7C7500 | 0xE7C7BE8   | Unlock hidden settings |          | row records
-bss    | 0xE7C7D00 | 0xE7C7D54   | Unlock hidden settings |          | own row values (OWNTOG_VAL_0..20)
+bss    | 0xE7C7D00 | 0xE7C7D5C   | Unlock hidden settings |          | own row values (OWNTOG_VAL_0..22)
 bss    | 0xE7C7E00 | 0xE7C7E80   | Freecam                |          | state (struct fcst)
 bss    | 0xE7C7E80 | 0xE7C7EC0   | 120 Hz                 |          | hzopen state
 bss    | 0xE7C7EC0 | 0xE7C7ED8   | Mandy replaces Lucia   | charswap | swapstream state
@@ -91,3 +95,4 @@ own    | 0xE802400 | 0xE802440   | Custom radio           |          | "no song 
 own    | 0xE802800 | 0xE802C00   | Custom radio           |          | radiomulti/cave ri.c v2 radio inject, 630 B used (1.9.1: 0x8F6B9A0)
 own    | 0xE802C00 | 0xE802C80   | Custom radio           |          | station bitmap RIBM (1024 sound ids get our music: folder stations, live label hop; ri.c v2)
 own    | 0xE802D00 | 0xE802F40   | Custom radio           |          | iconpick v2 (runs/iconhold): code 0x73 B, data +0x80, 16 entries {grc, img, uitex} at +0xC0
+own    | 0xE803000 | 0xE803040   | Dismemberment          |          | gDM cave asm/gore_dm_own.asm 21 B + DM_CH float at 0xE803038 (dm_tick)

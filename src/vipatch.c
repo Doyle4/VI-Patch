@@ -48,7 +48,7 @@
 #include "patches.h"
 #endif
 
-#define VERSION   "1.9.3"
+#define VERSION   "1.9.4"
 #define DIR_      "/data/vi-patch"
 #define TITLE     "PPSA38500"
 #define LOCK_PORT 47991
@@ -565,6 +565,7 @@ static const struct vtog TOG[] = {
     { OWNTOG_TITLE_8, "vip_no_bloom",       OWNTOG_VAL_8, gNB, 2, NULL, 0, "No Bloom", 0 },
     { OWNTOG_TITLE_17, "vip_no_cam_shake",  OWNTOG_VAL_17, gCS, 3, NULL, 0, "No Camera Shake", 0 },
     { OWNTOG_TITLE_11, "vip_gyro",         OWNTOG_VAL_11, gGY + 1, 5, NULL, 0, "Gyro aim", 0 },   /* code + site only (constants: gy_tick) */
+    { OWNTOG_TITLE_21, "vip_gore_dead",    OWNTOG_VAL_21, gGD, 1, NULL, 0, "Gore dead bodies", 0 },   /* 1.9.4, GORE.md */
     { OWNTOG_TITLE_6, "vip_skip_logos",    OWNTOG_VAL_6, g5, 2, NULL, 0, "Skip intro logos", 1 },   /* start only: saved to vipatch.txt */
 };
 #define NTOG (int)(sizeof TOG / sizeof TOG[0])
@@ -742,6 +743,49 @@ static void fpfov_tick(void) {
     fpfov_save(v);
     fpfov_log("set", v);
     if (v) notify("First person FOV %u%%", 30 + 5 * v); else notify("First person FOV off (game setting)");
+}
+/* ---- VI-PATCH > Gore > "Dismemberment" (own uint row 0..100, 1.9.4, GORE.md / issue #170). 0 = game default (gDM out).
+   1..100 = the bullet cut chance is at least v %: dm_tick writes v / 100 into DM_CH (own block, read by the gDM cave) and puts
+   gDM in (cave, whole arm / leg filter off, roll site). 100 = every limb / head hit cuts. Payload only (own block): the row
+   waits until the block is made. The value is kept in /data/vi-patch/dismrow.txt (no file = 0) and put back at first sight. */
+#define DM_CH    0xE803038u
+#define DM_FILE  DIR_ "/dismrow.txt"
+static int g_dm_last = -1;
+static uint32_t dm_saved(void) {
+    FILE *m = fopen(DM_FILE, "r"); int s = 0;
+    if (m) { if (fscanf(m, "%d", &s) != 1) s = 0; fclose(m); }
+    return s < 0 || s > 100 ? 0u : (uint32_t)s;
+}
+static int dm_apply(uint32_t v) {
+    int st = lines_state(gDM, 3);
+    float f = (float)v / 100.0f;
+    if (v) {
+        if (phys_rw(g_base + DM_CH, &f, 4, 1)) return -1;              /* chance first, then the cave / jump */
+        return st == S_DONE ? 0 : st == S_ORIG ? lines_write(gDM, 3, 1) : -1;
+    }
+    int r = st == S_ORIG ? 0 : st == S_DONE ? lines_write(gDM, 3, 0) : -1;
+    phys_rw(g_base + DM_CH, &f, 4, 1);
+    return r;
+}
+static void dm_tick(void) {
+    if (!g_game || !g_own || !row_here(OWNTOG_TITLE_22, joaat_l("vip_dismember"))) { if (!g_game) g_dm_last = -1; return; }
+    uint32_t v = 0;
+    if (g_dm_last < 0) {                                       /* first sight this launch: the saved value into the row */
+        v = dm_saved();
+        if (phys_rw(g_base + OWNTOG_VAL_22, &v, 4, 1)) return;
+        g_dm_last = (int)v;
+        int r = dm_apply(v);
+        lg("Dismemberment row: restored %u%%%s", v, r ? " (FAILED: bytes not as expected)" : "");
+        return;
+    }
+    if (phys_rw(g_base + OWNTOG_VAL_22, &v, 4, 0)) return;
+    if (v > 100) { v = 100; phys_rw(g_base + OWNTOG_VAL_22, &v, 4, 1); }
+    if ((int)v == g_dm_last) return;
+    g_dm_last = (int)v;
+    FILE *m = fopen(DM_FILE, "w"); if (m) { fprintf(m, "%u\n", v); fclose(m); }
+    int r = dm_apply(v);
+    lg("Dismemberment row: %u%%%s", v, r ? " (FAILED: bytes not as expected)" : "");
+    if (!r) { if (v) notify("Dismemberment %u%%", v); else notify("Dismemberment off (game default)"); }
 }
 /* No Motion Blur: gMB only stops the settings loader, which ran at boot, so the two strength floats it wrote
    (3rd person, first person) are zeroed here while the patch is on and given back when it goes off. */
@@ -2719,6 +2763,7 @@ static void own_tick(void) {
 static void fov_tick(void) {
     int t, p;
     fpfov_tick();                            /* VI-PATCH > Camera > First Person FOV row -> g_fp_pct (100 = Off) */
+    dm_tick();                               /* VI-PATCH > Gore > Dismemberment row (1.9.4) */
     radvol_tick();                           /* VI-PATCH > Experimental > Radio Volume row -> player "vol N" */
     fov_read(&t, &p);
     if (g_game) rows_tick();

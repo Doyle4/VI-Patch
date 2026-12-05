@@ -259,4 +259,30 @@
       <Line Type="bytes" Address="0x08812402" Value="e9f981b5009090" />
     </PatchList>
   </Metadata>
+  <Metadata Title="Grand Theft Auto VI" Name="Gore dead bodies" Note="Dead bodies can still lose limbs and the head when you shoot them." Author="ZiZc3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0643702e" Value="ffffff7f" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="Grand Theft Auto VI" Name="Dismemberment 25%" Note="Every hit on a limb or the head has at least a 25% chance to cut it off, whole arms and legs too. Use only one Dismemberment patch." Author="ZiZc3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0936ab60" Value="488d64248050b80000803ec5f96ec8c5fa5fc158488da42480000000c5f057c9c5f82ec1e9518b18fc" />
+      <Line Type="bytes" Address="0x054f3bb8" Value="0f1f4000" />
+      <Line Type="bytes" Address="0x054f36d2" Value="e98974e703909090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="Grand Theft Auto VI" Name="Dismemberment 50%" Note="Every hit on a limb or the head has at least a 50% chance to cut it off, whole arms and legs too. Use only one Dismemberment patch." Author="ZiZc3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0936ab60" Value="488d64248050b80000003fc5f96ec8c5fa5fc158488da42480000000c5f057c9c5f82ec1e9518b18fc" />
+      <Line Type="bytes" Address="0x054f3bb8" Value="0f1f4000" />
+      <Line Type="bytes" Address="0x054f36d2" Value="e98974e703909090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="Grand Theft Auto VI" Name="Dismemberment 100%" Note="Every hit on a limb or the head cuts it off with one shot, whole arms and legs too. Use only one Dismemberment patch." Author="ZiZc3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0936ab60" Value="488d64248050b80000803fc5f96ec8c5fa5fc158488da42480000000c5f057c9c5f82ec1e9518b18fc" />
+      <Line Type="bytes" Address="0x054f3bb8" Value="0f1f4000" />
+      <Line Type="bytes" Address="0x054f36d2" Value="e98974e703909090" />
+    </PatchList>
+  </Metadata>
 </Patch>
